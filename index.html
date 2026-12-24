@@ -245,10 +245,26 @@
 
     <div class="control-group hidden" id="full-cube-mirror-group">
       <label>Full-Cube Back Faces</label>
-      <select id="mirror-mode" onchange="saveSettings(); draw()">
-        <option value="mirrors">Faint Back Mirrors</option>
-        <option value="none">Opaque (Drag to Inspect)</option>
-      </select>
+      <div style="display: flex; gap: 6px;">
+        <select id="mirror-mode" style="flex: 1;" onchange="saveSettings(); updateMirrorSlidersVisibility(); draw()">
+          <option value="mirrors">Faint Back Mirrors</option>
+          <option value="none">Opaque (Drag to Inspect)</option>
+        </select>
+        <button type="button" class="btn" id="toggle-mirror-sliders-btn" style="padding: 6px 9px; font-size: 0.82rem;" onclick="toggleMirrorSliders()">Sliders</button>
+      </div>
+      <div id="mirror-sliders-box" class="hidden" style="margin-top: 6px; display: flex; flex-direction: column; gap: 6px; background: #18181b; padding: 8px; border-radius: 6px; border: 1px solid var(--border);">
+        <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
+          <span>Mirror Size</span>
+          <span id="mirror-size-val">1.65x</span>
+        </div>
+        <input type="range" id="mirror-size-slider" min="0.8" max="2.6" step="0.05" value="1.65" oninput="onMirrorSliderChange()" />
+
+        <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
+          <span>Mirror Distance</span>
+          <span id="mirror-dist-val">3.65</span>
+        </div>
+        <input type="range" id="mirror-dist-slider" min="1.8" max="5.5" step="0.05" value="3.65" oninput="onMirrorSliderChange()" />
+      </div>
     </div>
 
     <div class="control-group hidden" id="scramble-answer-group">
