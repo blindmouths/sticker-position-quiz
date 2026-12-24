@@ -97,6 +97,51 @@ for (let f = 0; f < 6; f++) {
   }
 }
 
+// Inject Mirror Sliders UI automatically if not already present in index.html
+function ensureMirrorSlidersUI() {
+  const group = document.getElementById('full-cube-mirror-group');
+  const mirrorSel = document.getElementById('mirror-mode');
+  if (!group || !mirrorSel || document.getElementById('mirror-size-slider')) return;
+
+  const row = document.createElement('div');
+  row.style.cssText = 'display: flex; gap: 6px;';
+  mirrorSel.parentNode.insertBefore(row, mirrorSel);
+  row.appendChild(mirrorSel);
+  mirrorSel.style.flex = '1';
+  mirrorSel.onchange = () => {
+    saveSettings();
+    updateMirrorSlidersVisibility();
+    draw();
+  };
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn';
+  btn.id = 'toggle-mirror-sliders-btn';
+  btn.style.cssText = 'padding: 6px 9px; font-size: 0.82rem;';
+  btn.textContent = 'Sliders';
+  btn.onclick = toggleMirrorSliders;
+  row.appendChild(btn);
+
+  const box = document.createElement('div');
+  box.id = 'mirror-sliders-box';
+  box.className = 'hidden';
+  box.style.cssText = 'margin-top: 6px; display: flex; flex-direction: column; gap: 6px; background: #18181b; padding: 8px; border-radius: 6px; border: 1px solid var(--border);';
+  box.innerHTML = `
+    <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
+      <span>Mirror Size</span>
+      <span id="mirror-size-val">1.65x</span>
+    </div>
+    <input type="range" id="mirror-size-slider" min="0.8" max="2.6" step="0.05" value="1.65" oninput="onMirrorSliderChange()" />
+    <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
+      <span>Mirror Distance</span>
+      <span id="mirror-dist-val">3.65</span>
+    </div>
+    <input type="range" id="mirror-dist-slider" min="1.8" max="5.5" step="0.05" value="3.65" oninput="onMirrorSliderChange()" />
+  `;
+  group.appendChild(box);
+}
+
 // 3. Settings Persistence
 const STORAGE_KEY = 'rubiks_prime_trainer_settings_v1';
 const SETTING_IDS = [
@@ -131,7 +176,7 @@ function loadSettings() {
     syncAdjacentFrontOptions(false);
     if (data['front-prime'] !== undefined) {
       const frontEl = document.getElementById('front-prime');
-      if ([...frontEl.options].some(o => o.value === String(data['front-prime']))) {
+      if (frontEl && [...frontEl.options].some(o => o.value === String(data['front-prime']))) {
         frontEl.value = data['front-prime'];
       }
     }
@@ -144,7 +189,7 @@ function resetSavedSettings() {
 }
 
 // 4. Scramble Engine
-let currentColors = [];
+let currentColors = STICKERS.map(s => s.faceIdx);
 
 function resetCubeColors() {
   currentColors = STICKERS.map(s => s.faceIdx);
@@ -271,22 +316,31 @@ function onOrientationModeChange() {
 
 function toggleMirrorSliders() {
   const box = document.getElementById('mirror-sliders-box');
-  box.classList.toggle('hidden');
+  if (box) box.classList.toggle('hidden');
 }
 
 function updateMirrorSlidersVisibility() {
-  const isMirrors = document.getElementById('mirror-mode').value === 'mirrors';
-  document.getElementById('toggle-mirror-sliders-btn').classList.toggle('hidden', !isMirrors);
-  if (!isMirrors) {
-    document.getElementById('mirror-sliders-box').classList.add('hidden');
-  }
+  const mirrorSel = document.getElementById('mirror-mode');
+  const btn = document.getElementById('toggle-mirror-sliders-btn');
+  const box = document.getElementById('mirror-sliders-box');
+  if (!mirrorSel || !btn || !box) return;
+
+  const isMirrors = mirrorSel.value === 'mirrors';
+  btn.classList.toggle('hidden', !isMirrors);
+  if (!isMirrors) box.classList.add('hidden');
 }
 
 function onMirrorSliderChange() {
-  const scale = parseFloat(document.getElementById('mirror-size-slider').value);
-  const dist = parseFloat(document.getElementById('mirror-dist-slider').value);
-  document.getElementById('mirror-size-val').textContent = scale.toFixed(2) + 'x';
-  document.getElementById('mirror-dist-val').textContent = dist.toFixed(2);
+  const sizeSlider = document.getElementById('mirror-size-slider');
+  const distSlider = document.getElementById('mirror-dist-slider');
+  const sizeVal = document.getElementById('mirror-size-val');
+  const distVal = document.getElementById('mirror-dist-val');
+  if (!sizeSlider || !distSlider) return;
+
+  const scale = parseFloat(sizeSlider.value);
+  const dist = parseFloat(distSlider.value);
+  if (sizeVal) sizeVal.textContent = scale.toFixed(2) + 'x';
+  if (distVal) distVal.textContent = dist.toFixed(2);
   saveSettings();
   draw();
 }
@@ -1024,6 +1078,7 @@ function parseSpokenNumber(text) {
 }
 
 // Init
+ensureMirrorSlidersUI();
 populateOrientationDropdowns();
 buildQwertyKeyboard();
 loadSettings();
