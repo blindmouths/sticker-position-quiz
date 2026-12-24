@@ -22,8 +22,8 @@ function ensureDynamicUI() {
   if (scrambleGroup && !document.getElementById('pair-order-group')) {
     const style = document.createElement('style');
     style.textContent = `
-      .seg-row { display: flex; gap: 4px; background: #18181b; padding: 3px; border-radius: 6px; border: 1px solid var(--border); }
-      .seg-btn { flex: 1; background: transparent; color: var(--muted); border: none; border-radius: 4px; padding: 5px 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: all 0.12s; }
+      .seg-row { display: flex; gap: 4px; background: #18181b; padding: 3px; border-radius: 6px; border: 1px solid var(--border); min-width: 0; }
+      .seg-btn { flex: 1; background: transparent; color: var(--muted); border: none; border-radius: 4px; padding: 5px 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: all 0.12s; white-space: nowrap; }
       .seg-btn.active { background: #0284c7; color: #ffffff; }
       .seg-btn:hover:not(.active) { color: var(--text); background: #27272a; }
     `;
@@ -32,10 +32,10 @@ function ensureDynamicUI() {
     const group = document.createElement('div');
     group.className = 'control-group hidden';
     group.id = 'pair-order-group';
-    group.style.gridColumn = 'span 2';
+    group.style.gridColumn = '1 / -1';
     group.innerHTML = `
       <label>4-Answer Pair Sequence (<span id="pair-seq-preview" style="color: var(--accent); text-transform: none;"></span>)</label>
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 6px;">
         <div class="seg-row" id="seg-group-by">
           <button type="button" class="seg-btn active" data-val="piece" onclick="setPairPref('group', 'piece')">Piece First</button>
           <button type="button" class="seg-btn" data-val="state" onclick="setPairPref('group', 'state')">State First</button>
@@ -848,12 +848,31 @@ function parseSpokenNumber(text) {
   return found ? total + current : null;
 }
 
-// Init
-ensureDynamicUI();
-configureMobileInputSuppression();
-populateOrientationDropdowns();
-buildQwertyKeyboard();
-loadSettings();
-onMirrorSliderChange();
-onInputModeChange();
-onSettingsChange();
+// 6. Self-Healing Init (auto-loads data.js & render.js if mobile browser cached old index.html)
+function initApp() {
+  ensureDynamicUI();
+  configureMobileInputSuppression();
+  populateOrientationDropdowns();
+  buildQwertyKeyboard();
+  loadSettings();
+  onMirrorSliderChange();
+  onInputModeChange();
+  onSettingsChange();
+}
+
+(async function bootstrap() {
+  const v = Date.now();
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = `${src}?v=${v}`;
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
+  }
+
+  if (typeof FACES === 'undefined') await loadScript('data.js');
+  if (typeof draw !== 'function') await loadScript('render.js');
+  initApp();
+})();
