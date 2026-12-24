@@ -100,9 +100,10 @@ for (let f = 0; f < 6; f++) {
 // 3. Settings Persistence
 const STORAGE_KEY = 'rubiks_prime_trainer_settings_v1';
 const SETTING_IDS = [
-  'display-mode', 'mirror-mode', 'scramble-target', 'orientation-mode',
-  'random-orient-order', 'top-prime', 'front-prime', 'fixed-view-angle',
-  'piece-filter', 'session-mode', 'show-counter', 'input-mode', 'voice-continuous'
+  'display-mode', 'mirror-mode', 'mirror-size-slider', 'mirror-dist-slider',
+  'scramble-target', 'orientation-mode', 'random-orient-order', 'top-prime',
+  'front-prime', 'fixed-view-angle', 'piece-filter', 'session-mode',
+  'show-counter', 'input-mode', 'voice-continuous'
 ];
 
 function saveSettings() {
@@ -268,6 +269,28 @@ function onOrientationModeChange() {
   syncAdjacentFrontOptions(true);
 }
 
+function toggleMirrorSliders() {
+  const box = document.getElementById('mirror-sliders-box');
+  box.classList.toggle('hidden');
+}
+
+function updateMirrorSlidersVisibility() {
+  const isMirrors = document.getElementById('mirror-mode').value === 'mirrors';
+  document.getElementById('toggle-mirror-sliders-btn').classList.toggle('hidden', !isMirrors);
+  if (!isMirrors) {
+    document.getElementById('mirror-sliders-box').classList.add('hidden');
+  }
+}
+
+function onMirrorSliderChange() {
+  const scale = parseFloat(document.getElementById('mirror-size-slider').value);
+  const dist = parseFloat(document.getElementById('mirror-dist-slider').value);
+  document.getElementById('mirror-size-val').textContent = scale.toFixed(2) + 'x';
+  document.getElementById('mirror-dist-val').textContent = dist.toFixed(2);
+  saveSettings();
+  draw();
+}
+
 function onSettingsChange() {
   const display = document.getElementById('display-mode').value;
   const orientMode = document.getElementById('orientation-mode').value;
@@ -281,6 +304,7 @@ function onSettingsChange() {
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
 
   document.getElementById('full-cube-mirror-group').classList.toggle('hidden', !isFullCube);
+  updateMirrorSlidersVisibility();
   document.getElementById('scramble-answer-group').classList.toggle('hidden', display !== 'full_scrambled');
   document.getElementById('random-orient-sub-group').classList.toggle('hidden', activeOrient !== 'random');
 
@@ -489,7 +513,7 @@ function updatePromptLabel() {
   document.getElementById('prompt-label').textContent = requiredAnswers[answerStep].label;
 }
 
-// 6. 3D Canvas Rendering + Larger Back Mirrors
+// 6. 3D Canvas Rendering + Dynamic Back Mirrors
 const canvas = document.getElementById('cubeCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -522,8 +546,23 @@ function transformPoint([x, y, z]) {
   return [x3, y3, z2];
 }
 
+function getMirrorParams() {
+  const scaleEl = document.getElementById('mirror-size-slider');
+  const distEl = document.getElementById('mirror-dist-slider');
+  return {
+    scale: scaleEl ? parseFloat(scaleEl.value) : 1.65,
+    dist: distEl ? parseFloat(distEl.value) : 3.65
+  };
+}
+
 function project([x, y, z], useMirrorFov = false) {
-  const fov = useMirrorFov ? (345 / (7.6 - z)) : (430 / (5.5 - z));
+  if (!useMirrorFov) {
+    const fov = 430 / (5.5 - z);
+    return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
+  }
+  const { scale, dist } = getMirrorParams();
+  const camZ = 5.6 + (dist - 1.8) * 0.75 + (scale - 0.8) * 1.15;
+  const fov = 410 / (camZ - z);
   return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
 }
 
@@ -542,21 +581,19 @@ function getStickerQuad3D(s, pad = 0.055) {
   ]);
 }
 
-const MIRROR_DIST = 3.35;
-const MIRROR_SCALE = 1.38;
-
 function getMirroredQuad3D(s, pad = 0.04) {
+  const { scale, dist } = getMirrorParams();
   const face = FACES[s.faceIdx];
   const n = face.normal;
   const raw = getStickerQuad3D(s, pad);
-  const center = [n[0] * MIRROR_DIST, n[1] * MIRROR_DIST, n[2] * MIRROR_DIST];
+  const center = [n[0] * dist, n[1] * dist, n[2] * dist];
 
   return raw.map(p => {
     const rel = [p[0] - n[0], p[1] - n[1], p[2] - n[2]];
     return [
-      center[0] + rel[0] * MIRROR_SCALE,
-      center[1] + rel[1] * MIRROR_SCALE,
-      center[2] + rel[2] * MIRROR_SCALE
+      center[0] + rel[0] * scale,
+      center[1] + rel[1] * scale,
+      center[2] + rel[2] * scale
     ];
   });
 }
@@ -597,15 +634,16 @@ function draw() {
   });
 
   if (useMirrors) {
+    const { scale, dist } = getMirrorParams();
     for (let f = 0; f < 6; f++) {
       if (faceFacing[f]) continue;
       const face = FACES[f];
       const n = face.normal;
       const plateCorners = [[-1.02,-1.02],[1.02,-1.02],[1.02,1.02],[-1.02,1.02]].map(([cu, cv]) => {
         const p = [
-          n[0] * MIRROR_DIST + cu * face.u[0] * MIRROR_SCALE + cv * face.v[0] * MIRROR_SCALE,
-          n[1] * MIRROR_DIST + cu * face.u[1] * MIRROR_SCALE + cv * face.v[1] * MIRROR_SCALE,
-          n[2] * MIRROR_DIST + cu * face.u[2] * MIRROR_SCALE + cv * face.v[2] * MIRROR_SCALE
+          n[0] * dist + cu * face.u[0] * scale + cv * face.v[0] * scale,
+          n[1] * dist + cu * face.u[1] * scale + cv * face.v[1] * scale,
+          n[2] * dist + cu * face.u[2] * scale + cv * face.v[2] * scale
         ];
         return project(transformPoint(p), true);
       });
@@ -989,5 +1027,6 @@ function parseSpokenNumber(text) {
 populateOrientationDropdowns();
 buildQwertyKeyboard();
 loadSettings();
+onMirrorSliderChange();
 onInputModeChange();
 onSettingsChange();
