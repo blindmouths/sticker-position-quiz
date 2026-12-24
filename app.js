@@ -19,13 +19,13 @@ const MNEMONICS = {
   18: "seed", 45: "earth", 63: "hand", 117: "spirit",
   50: "murmuring", 75: "meaning", 275: "motion", 325: "orbs",
   98: "disobedience", 147: "perdition", 539: "cool", 637: "conquest",
-  242: "debate", 605: "sweet", 847: "toucht", 1573: "glories",
+  242: "debate", 605: "sweet", 847: "toucht", 1573: "man",
   507: "hope", 845: "bloom", 1183: "pale", 1859: "wrauth"
 };
 
 const VOICE_ALIASES = {
   towers: "towrs", tower: "towrs",
-  bower: "bowre", bowers: "bowre",
+  bower: "bowre", bowers: "bowre", bauer: "bowre",
   wrath: "wrauth",
   mercy: "mercie",
   stars: "starrs", star: "starrs",
@@ -34,9 +34,10 @@ const VOICE_ALIASES = {
   touched: "toucht", touch: "toucht",
   pail: "pale", suite: "sweet",
   knew: "new", gnu: "new",
+  men: "man",
   centre: "center", orb: "orbs",
   cloud: "clouds", power: "powers",
-  glory: "glories", trees: "tree",
+  trees: "tree",
   seeds: "seed", hands: "hand",
   summon: "summons", insatiable: "insatiate",
   babels: "babel", babble: "babel"
@@ -51,6 +52,16 @@ function resolveSpokenWord(rawStr) {
   const cleaned = rawStr.toLowerCase().trim().replace(/[^a-z]/g, '');
   const canonical = VOICE_ALIASES[cleaned] || cleaned;
   return NORM_WORD_TO_REAL[canonical] || null;
+}
+
+const IS_TOUCH_DEVICE = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+
+function focusInputIfDesktop(selectText = false) {
+  if (IS_TOUCH_DEVICE) return;
+  const input = document.getElementById('answer-input');
+  if (!input) return;
+  input.focus();
+  if (selectText) input.select();
 }
 
 const ALL_24_ORIENTATIONS = [];
@@ -97,20 +108,16 @@ for (let f = 0; f < 6; f++) {
   }
 }
 
-// Build/normalize Mirror Sliders UI:
-// - Keeps the button cleanly aligned inside its grid column without overlapping on desktop
-// - Places the sliders box directly underneath the cube canvas
+// Build/normalize Mirror Sliders UI
 function ensureMirrorSlidersUI() {
   const group = document.getElementById('full-cube-mirror-group');
   const mirrorSel = document.getElementById('mirror-mode');
   const canvasEl = document.getElementById('cubeCanvas');
   if (!group || !mirrorSel || !canvasEl) return;
 
-  // Remove any older sliders box if present from cached HTML
   const existingBox = document.getElementById('mirror-sliders-box');
   if (existingBox) existingBox.remove();
 
-  // Ensure button is present and properly flex-constrained alongside the select
   let btn = document.getElementById('toggle-mirror-sliders-btn');
   if (!btn) {
     const row = document.createElement('div');
@@ -139,7 +146,6 @@ function ensureMirrorSlidersUI() {
 
   btn.style.cssText = 'padding: 6px 8px; font-size: 0.82rem; flex-shrink: 0; white-space: nowrap;';
 
-  // Place sliders directly underneath the cube canvas
   const box = document.createElement('div');
   box.id = 'mirror-sliders-box';
   box.className = 'hidden';
@@ -157,6 +163,21 @@ function ensureMirrorSlidersUI() {
     <input type="range" id="mirror-dist-slider" min="1.8" max="5.5" step="0.05" value="3.65" oninput="onMirrorSliderChange()" />
   `;
   canvasEl.parentNode.insertBefore(box, canvasEl.nextSibling);
+}
+
+// Prevent iOS system keyboard from popping up when using on-page keypad,
+// while still allowing direct tap on the input box if desired
+function configureMobileInputSuppression() {
+  const input = document.getElementById('answer-input');
+  if (!input || !IS_TOUCH_DEVICE) return;
+
+  input.setAttribute('inputmode', 'none');
+  input.addEventListener('pointerdown', () => {
+    input.removeAttribute('inputmode');
+  });
+  input.addEventListener('blur', () => {
+    input.setAttribute('inputmode', 'none');
+  });
 }
 
 // 3. Settings Persistence
@@ -404,7 +425,7 @@ function onInputModeChange() {
   document.getElementById('keyboard-container').classList.toggle('hidden', mode !== 'word');
   input.placeholder = mode === 'number' ? 'Enter number...' : 'Enter word...';
   input.value = '';
-  input.focus();
+  focusInputIfDesktop();
 }
 
 function getFilteredStickerIndices() {
@@ -579,7 +600,7 @@ function startTurn() {
 
   updatePromptLabel();
   draw();
-  if (!isListening) input.focus();
+  if (!isListening) focusInputIfDesktop();
 }
 
 function updatePromptLabel() {
@@ -887,9 +908,9 @@ function buildQwertyKeyboard() {
   rows.forEach((keys, idx) => {
     const container = document.getElementById(`row-${idx + 1}`);
     container.innerHTML = keys.map(k => {
-      if (k === '⌫') return `<button class="btn" style="max-width:52px" onclick="backspaceInput()">⌫</button>`;
-      if (k === 'Clear') return `<button class="btn" style="max-width:64px" onclick="clearInput()">Clear</button>`;
-      return `<button class="btn" onclick="appendChar('${k.toLowerCase()}')">${k}</button>`;
+      if (k === '⌫') return `<button type="button" class="btn" style="max-width:52px" onclick="backspaceInput()">⌫</button>`;
+      if (k === 'Clear') return `<button type="button" class="btn" style="max-width:64px" onclick="clearInput()">Clear</button>`;
+      return `<button type="button" class="btn" onclick="appendChar('${k.toLowerCase()}')">${k}</button>`;
     }).join('');
   });
 }
@@ -897,17 +918,17 @@ function buildQwertyKeyboard() {
 function appendChar(ch) {
   const input = document.getElementById('answer-input');
   input.value += ch;
-  input.focus();
+  focusInputIfDesktop();
 }
 function backspaceInput() {
   const input = document.getElementById('answer-input');
   input.value = input.value.slice(0, -1);
-  input.focus();
+  focusInputIfDesktop();
 }
 function clearInput() {
   const input = document.getElementById('answer-input');
   input.value = '';
-  input.focus();
+  focusInputIfDesktop();
 }
 
 document.getElementById('answer-input').addEventListener('keydown', e => {
@@ -944,6 +965,7 @@ function submitGuess(fromVoice = false) {
       feedback.style.color = 'var(--good)';
       feedback.textContent = `First part right (${target.number} / ${target.word})! Now enter the second.`;
       updatePromptLabel();
+      focusInputIfDesktop();
     } else {
       turnLocked = true;
       completedCount++;
@@ -956,7 +978,7 @@ function submitGuess(fromVoice = false) {
   } else if (!fromVoice) {
     feedback.style.color = 'var(--bad)';
     feedback.textContent = `Not "${raw}" — try again!`;
-    input.select();
+    focusInputIfDesktop(true);
   }
 }
 
@@ -1098,6 +1120,7 @@ function parseSpokenNumber(text) {
 
 // Init
 ensureMirrorSlidersUI();
+configureMobileInputSuppression();
 populateOrientationDropdowns();
 buildQwertyKeyboard();
 loadSettings();
