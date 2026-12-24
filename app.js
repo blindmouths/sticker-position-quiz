@@ -97,36 +97,53 @@ for (let f = 0; f < 6; f++) {
   }
 }
 
-// Inject Mirror Sliders UI automatically if not already present in index.html
+// Build/normalize Mirror Sliders UI:
+// - Keeps the button cleanly aligned inside its grid column without overlapping on desktop
+// - Places the sliders box directly underneath the cube canvas
 function ensureMirrorSlidersUI() {
   const group = document.getElementById('full-cube-mirror-group');
   const mirrorSel = document.getElementById('mirror-mode');
-  if (!group || !mirrorSel || document.getElementById('mirror-size-slider')) return;
+  const canvasEl = document.getElementById('cubeCanvas');
+  if (!group || !mirrorSel || !canvasEl) return;
 
-  const row = document.createElement('div');
-  row.style.cssText = 'display: flex; gap: 6px;';
-  mirrorSel.parentNode.insertBefore(row, mirrorSel);
-  row.appendChild(mirrorSel);
+  // Remove any older sliders box if present from cached HTML
+  const existingBox = document.getElementById('mirror-sliders-box');
+  if (existingBox) existingBox.remove();
+
+  // Ensure button is present and properly flex-constrained alongside the select
+  let btn = document.getElementById('toggle-mirror-sliders-btn');
+  if (!btn) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; gap: 6px; width: 100%; min-width: 0;';
+    mirrorSel.parentNode.insertBefore(row, mirrorSel);
+    row.appendChild(mirrorSel);
+
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn';
+    btn.id = 'toggle-mirror-sliders-btn';
+    btn.textContent = 'Sliders';
+    btn.onclick = toggleMirrorSliders;
+    row.appendChild(btn);
+  } else if (btn.parentElement) {
+    btn.parentElement.style.cssText = 'display: flex; gap: 6px; width: 100%; min-width: 0;';
+  }
+
   mirrorSel.style.flex = '1';
+  mirrorSel.style.minWidth = '0';
   mirrorSel.onchange = () => {
     saveSettings();
     updateMirrorSlidersVisibility();
     draw();
   };
 
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'btn';
-  btn.id = 'toggle-mirror-sliders-btn';
-  btn.style.cssText = 'padding: 6px 9px; font-size: 0.82rem;';
-  btn.textContent = 'Sliders';
-  btn.onclick = toggleMirrorSliders;
-  row.appendChild(btn);
+  btn.style.cssText = 'padding: 6px 8px; font-size: 0.82rem; flex-shrink: 0; white-space: nowrap;';
 
+  // Place sliders directly underneath the cube canvas
   const box = document.createElement('div');
   box.id = 'mirror-sliders-box';
   box.className = 'hidden';
-  box.style.cssText = 'margin-top: 6px; display: flex; flex-direction: column; gap: 6px; background: #18181b; padding: 8px; border-radius: 6px; border: 1px solid var(--border);';
+  box.style.cssText = 'width: 100%; max-width: 340px; margin: 4px 0 8px 0; display: flex; flex-direction: column; gap: 6px; background: var(--panel); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border);';
   box.innerHTML = `
     <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
       <span>Mirror Size</span>
@@ -139,7 +156,7 @@ function ensureMirrorSlidersUI() {
     </div>
     <input type="range" id="mirror-dist-slider" min="1.8" max="5.5" step="0.05" value="3.65" oninput="onMirrorSliderChange()" />
   `;
-  group.appendChild(box);
+  canvasEl.parentNode.insertBefore(box, canvasEl.nextSibling);
 }
 
 // 3. Settings Persistence
@@ -320,12 +337,14 @@ function toggleMirrorSliders() {
 }
 
 function updateMirrorSlidersVisibility() {
+  const display = document.getElementById('display-mode').value;
+  const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const mirrorSel = document.getElementById('mirror-mode');
   const btn = document.getElementById('toggle-mirror-sliders-btn');
   const box = document.getElementById('mirror-sliders-box');
   if (!mirrorSel || !btn || !box) return;
 
-  const isMirrors = mirrorSel.value === 'mirrors';
+  const isMirrors = isFullCube && mirrorSel.value === 'mirrors';
   btn.classList.toggle('hidden', !isMirrors);
   if (!isMirrors) box.classList.add('hidden');
 }
