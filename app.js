@@ -523,7 +523,7 @@ function transformPoint([x, y, z]) {
 }
 
 function project([x, y, z], useMirrorFov = false) {
-  const fov = useMirrorFov ? (375 / (6.6 - z)) : (430 / (5.5 - z));
+  const fov = useMirrorFov ? (345 / (7.6 - z)) : (430 / (5.5 - z));
   return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
 }
 
@@ -542,8 +542,8 @@ function getStickerQuad3D(s, pad = 0.055) {
   ]);
 }
 
-const MIRROR_DIST = 2.48;
-const MIRROR_SCALE = 0.94;
+const MIRROR_DIST = 3.35;
+const MIRROR_SCALE = 1.38;
 
 function getMirroredQuad3D(s, pad = 0.04) {
   const face = FACES[s.faceIdx];
