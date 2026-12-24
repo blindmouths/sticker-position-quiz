@@ -465,6 +465,11 @@ function startTurn() {
       requiredAnswers = [{ label: 'Solved Position Sticker', number: solvedSlot.number, word: solvedSlot.word }];
     } else if (scramTarget === 'actual') {
       requiredAnswers = [{ label: 'Actual Scrambled Sticker', number: actualData.number, word: actualData.word }];
+    } else if (scramTarget === 'actual_solved') {
+      requiredAnswers = [
+        { label: 'Step 1 of 2: Actual Scrambled Sticker', number: actualData.number, word: actualData.word },
+        { label: 'Step 2 of 2: Solved Position Sticker', number: solvedSlot.number, word: solvedSlot.word }
+      ];
     } else {
       requiredAnswers = [
         { label: 'Step 1 of 2: Solved Position Sticker', number: solvedSlot.number, word: solvedSlot.word },
@@ -484,7 +489,7 @@ function updatePromptLabel() {
   document.getElementById('prompt-label').textContent = requiredAnswers[answerStep].label;
 }
 
-// 6. 3D Canvas Rendering + Back Mirrors
+// 6. 3D Canvas Rendering + Larger Back Mirrors
 const canvas = document.getElementById('cubeCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -517,8 +522,8 @@ function transformPoint([x, y, z]) {
   return [x3, y3, z2];
 }
 
-function project([x, y, z]) {
-  const fov = 430 / (5.5 - z);
+function project([x, y, z], useMirrorFov = false) {
+  const fov = useMirrorFov ? (375 / (6.6 - z)) : (430 / (5.5 - z));
   return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
 }
 
@@ -537,36 +542,37 @@ function getStickerQuad3D(s, pad = 0.055) {
   ]);
 }
 
-function getMirroredQuad3D(s, pad = 0.055) {
+const MIRROR_DIST = 2.48;
+const MIRROR_SCALE = 0.94;
+
+function getMirroredQuad3D(s, pad = 0.04) {
   const face = FACES[s.faceIdx];
   const n = face.normal;
   const raw = getStickerQuad3D(s, pad);
-  const mirrorDist = 1.68;
-  const shrink = 0.72;
-  const center = [n[0] * mirrorDist, n[1] * mirrorDist, n[2] * mirrorDist];
+  const center = [n[0] * MIRROR_DIST, n[1] * MIRROR_DIST, n[2] * MIRROR_DIST];
 
   return raw.map(p => {
     const rel = [p[0] - n[0], p[1] - n[1], p[2] - n[2]];
     return [
-      center[0] + rel[0] * shrink,
-      center[1] + rel[1] * shrink,
-      center[2] + rel[2] * shrink
+      center[0] + rel[0] * MIRROR_SCALE,
+      center[1] + rel[1] * MIRROR_SCALE,
+      center[2] + rel[2] * MIRROR_SCALE
     ];
   });
 }
 
 function drawStickerHighlight(q2D, isMirror = false) {
-  ctx.lineWidth = isMirror ? 3 : 4;
+  ctx.lineWidth = isMirror ? 3.5 : 4;
   ctx.strokeStyle = '#18181b';
   ctx.stroke();
-  ctx.lineWidth = isMirror ? 1.5 : 2;
+  ctx.lineWidth = isMirror ? 1.8 : 2;
   ctx.strokeStyle = '#ffffff';
   ctx.stroke();
 
   const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
   const cy = q2D.reduce((sum, p) => sum + p.y, 0) / 4;
   ctx.beginPath();
-  ctx.arc(cx, cy, isMirror ? 5.5 : 7.5, 0, Math.PI * 2);
+  ctx.arc(cx, cy, isMirror ? 6.5 : 7.5, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(24, 24, 27, 0.85)';
   ctx.fill();
   ctx.lineWidth = 1.8;
@@ -582,7 +588,7 @@ function draw() {
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
 
   const tVerts = BASE_VERTS.map(transformPoint);
-  const pVerts = tVerts.map(project);
+  const pVerts = tVerts.map(v => project(v, useMirrors));
   const origin3D = transformPoint([0, 0, 0]);
 
   const faceFacing = FACES.map(f => {
@@ -595,30 +601,30 @@ function draw() {
       if (faceFacing[f]) continue;
       const face = FACES[f];
       const n = face.normal;
-      const plateCorners = [[-1.04,-1.04],[1.04,-1.04],[1.04,1.04],[-1.04,1.04]].map(([cu, cv]) => {
+      const plateCorners = [[-1.02,-1.02],[1.02,-1.02],[1.02,1.02],[-1.02,1.02]].map(([cu, cv]) => {
         const p = [
-          n[0] * 1.68 + cu * face.u[0] * 0.72 + cv * face.v[0] * 0.72,
-          n[1] * 1.68 + cu * face.u[1] * 0.72 + cv * face.v[1] * 0.72,
-          n[2] * 1.68 + cu * face.u[2] * 0.72 + cv * face.v[2] * 0.72
+          n[0] * MIRROR_DIST + cu * face.u[0] * MIRROR_SCALE + cv * face.v[0] * MIRROR_SCALE,
+          n[1] * MIRROR_DIST + cu * face.u[1] * MIRROR_SCALE + cv * face.v[1] * MIRROR_SCALE,
+          n[2] * MIRROR_DIST + cu * face.u[2] * MIRROR_SCALE + cv * face.v[2] * MIRROR_SCALE
         ];
-        return project(transformPoint(p));
+        return project(transformPoint(p), true);
       });
 
       ctx.beginPath();
       ctx.moveTo(plateCorners[0].x, plateCorners[0].y);
       for (let i = 1; i < 4; i++) ctx.lineTo(plateCorners[i].x, plateCorners[i].y);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(161, 161, 170, 0.25)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(161, 161, 170, 0.32)';
+      ctx.lineWidth = 1.2;
       ctx.stroke();
 
       for (let idx = 0; idx < 54; idx++) {
         const s = STICKERS[idx];
         if (s.faceIdx !== f) continue;
 
-        const mq2D = getMirroredQuad3D(s, 0.04).map(transformPoint).map(project);
+        const mq2D = getMirroredQuad3D(s, 0.04).map(transformPoint).map(v => project(v, true));
         const cFace = FACES[currentColors[idx]];
         const isTarget = idx === targetSlotIdx;
 
@@ -627,13 +633,13 @@ function draw() {
         for (let i = 1; i < 4; i++) ctx.lineTo(mq2D[i].x, mq2D[i].y);
         ctx.closePath();
 
-        ctx.fillStyle = `rgba(${cFace.rgb}, ${isTarget ? 0.65 : 0.34})`;
+        ctx.fillStyle = `rgba(${cFace.rgb}, ${isTarget ? 0.72 : 0.42})`;
         ctx.fill();
 
         if (isTarget) drawStickerHighlight(mq2D, true);
         else {
-          ctx.lineWidth = 1;
-          ctx.strokeStyle = 'rgba(9, 9, 11, 0.45)';
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = 'rgba(9, 9, 11, 0.55)';
           ctx.stroke();
         }
       }
@@ -668,7 +674,7 @@ function draw() {
 
     if (isFullCube) {
       if (!dotFront) continue;
-      const q2D = quad3D.map(project);
+      const q2D = quad3D.map(v => project(v, useMirrors));
       const colorFace = FACES[currentColors[idx]];
 
       ctx.beginPath();
@@ -687,7 +693,7 @@ function draw() {
       }
     } else {
       if (!isCenterVisible && !isTarget) continue;
-      const q2D = quad3D.map(project);
+      const q2D = quad3D.map(v => project(v, false));
 
       ctx.beginPath();
       ctx.moveTo(q2D[0].x, q2D[0].y);
