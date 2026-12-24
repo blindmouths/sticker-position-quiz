@@ -18,7 +18,7 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 14px;
+      padding: 10px 12px 28px 12px;
       background: var(--bg);
       color: var(--text);
       font-family: system-ui, -apple-system, sans-serif;
@@ -27,87 +27,42 @@
       align-items: center;
       min-height: 100vh;
     }
-    h1 {
-      margin: 0 0 10px 0;
-      font-size: 1.35rem;
-      text-align: center;
-    }
-    .controls-panel {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 14px;
-      max-width: 780px;
-      width: 100%;
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-      gap: 10px;
-      margin-bottom: 10px;
-    }
-    .control-group {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .control-group label {
-      font-size: 0.75rem;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-    select, input[type="text"] {
-      background: #18181b;
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 6px 8px;
-      font-size: 0.9rem;
-    }
-    .inline-row {
-      display: flex;
-      gap: 6px;
-      align-items: center;
-    }
-    .inline-row select { flex: 1; }
-
     #orientation-banner {
-      min-height: 28px;
-      font-size: 1.15rem;
+      min-height: 24px;
+      font-size: 1.1rem;
       font-weight: bold;
       color: var(--accent);
-      margin-bottom: 2px;
       text-align: center;
     }
     #status-bar {
-      font-size: 0.88rem;
+      min-height: 20px;
+      font-size: 0.86rem;
       color: var(--muted);
-      margin-bottom: 4px;
+      text-align: center;
     }
     canvas {
       display: block;
       width: 340px;
       height: 340px;
-      max-width: 88vw;
+      max-width: 90vw;
       cursor: grab;
       touch-action: none;
     }
     canvas:active { cursor: grabbing; }
-
     #prompt-label {
-      font-size: 0.98rem;
+      font-size: 0.96rem;
       font-weight: 600;
-      margin: 4px 0;
+      margin: 2px 0;
       text-align: center;
       color: #e4e4e7;
     }
     #feedback {
-      min-height: 26px;
-      font-size: 1rem;
+      min-height: 24px;
+      font-size: 0.98rem;
       font-weight: bold;
-      margin: 4px 0 8px 0;
+      margin: 2px 0 8px 0;
       text-align: center;
     }
-
     .entry-box {
       max-width: 480px;
       width: 100%;
@@ -115,6 +70,7 @@
       flex-direction: column;
       align-items: center;
       gap: 8px;
+      margin-bottom: 18px;
     }
     .input-bar {
       display: flex;
@@ -123,19 +79,24 @@
     }
     #answer-input {
       flex: 1;
+      min-width: 0;
       font-size: 1.15rem;
-      padding: 9px 12px;
+      padding: 9px 10px;
       text-align: center;
       font-weight: bold;
       letter-spacing: 0.03em;
+      background: #18181b;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
     }
     .btn {
       background: var(--panel);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 8px 12px;
-      font-size: 0.95rem;
+      padding: 8px 11px;
+      font-size: 0.92rem;
       font-weight: 600;
       cursor: pointer;
       user-select: none;
@@ -153,13 +114,12 @@
       border-color: #ef4444;
       color: #fff;
     }
-
     .pad-grid {
       width: 100%;
       display: flex;
       flex-direction: column;
       gap: 6px;
-      margin-top: 4px;
+      margin-top: 2px;
     }
     .numpad {
       display: grid;
@@ -181,81 +141,57 @@
       max-width: 40px;
       font-size: 0.92rem;
     }
+    .controls-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      max-width: 780px;
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
+    }
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .control-group label {
+      font-size: 0.74rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    select {
+      background: #18181b;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 0.9rem;
+    }
+    .settings-footer {
+      max-width: 780px;
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 8px;
+      padding: 0 4px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
     .hidden { display: none !important; }
   </style>
 </head>
 <body>
 
-  <h1>3x3 Prime &amp; Mnemonic Sticker Trainer</h1>
-
-  <div class="controls-panel">
-    <div class="control-group">
-      <label>Cube Display Mode</label>
-      <select id="display-mode" onchange="onSettingsChange()">
-        <option value="centers6">6 Centers Colored</option>
-        <option value="centers2">2 Adjacent Centers Colored</option>
-        <option value="nocenters">No Centers (Fixed Orientation)</option>
-        <option value="nocenters_header">No Centers + [Top, Front] Primes</option>
-        <option value="full_solved">Full Cube (Solved)</option>
-        <option value="full_scrambled">Full Cube (Scrambled)</option>
-      </select>
-    </div>
-
-    <div class="control-group" id="scramble-answer-group">
-      <label>Scrambled Answer Target</label>
-      <select id="scramble-target" onchange="onSettingsChange()">
-        <option value="solved">Solved Position Sticker</option>
-        <option value="actual">Actual Scrambled Sticker</option>
-        <option value="both">Both (Solved, then Actual)</option>
-      </select>
-    </div>
-
-    <div class="control-group">
-      <label>Orientation</label>
-      <select id="orientation-mode" onchange="onOrientationModeChange()">
-        <option value="random">Random Each Turn</option>
-        <option value="fixed">Fixed [Top, Front]</option>
-      </select>
-    </div>
-
-    <div class="control-group" id="fixed-orient-group">
-      <label>Fixed [Top, Front] Primes</label>
-      <div class="inline-row">
-        <select id="top-prime" onchange="onTopPrimeChange()"></select>
-        <select id="front-prime" onchange="onSettingsChange()"></select>
-      </div>
-    </div>
-
-    <div class="control-group">
-      <label>Sticker Set</label>
-      <select id="piece-filter" onchange="onSettingsChange()">
-        <option value="both">Edges &amp; Corners (48)</option>
-        <option value="edges">Edges Only (24)</option>
-        <option value="corners">Corners Only (24)</option>
-      </select>
-    </div>
-
-    <div class="control-group">
-      <label>Session Mode</label>
-      <select id="session-mode" onchange="onSettingsChange()">
-        <option value="endless">Endless (Random)</option>
-        <option value="deck">Once Through All (Deck)</option>
-      </select>
-    </div>
-
-    <div class="control-group">
-      <label>Input Mode</label>
-      <select id="input-mode" onchange="onInputModeChange()">
-        <option value="number">Number (Numpad)</option>
-        <option value="word">Word (Keyboard)</option>
-      </select>
-    </div>
-  </div>
-
+  <!-- Top Play & Entry Area -->
   <div id="orientation-banner"></div>
-  <div id="status-bar">Completed: 0</div>
+  <div id="status-bar"></div>
 
-  <canvas id="cubeCanvas" width="420" height="420"></canvas>
+  <canvas id="cubeCanvas" width="440" height="440"></canvas>
 
   <div id="prompt-label">Identify the highlighted sticker</div>
   <div id="feedback"></div>
@@ -293,747 +229,121 @@
     </div>
   </div>
 
-  <script>
-    // 1. Prime & Color Definitions
-    // Face indices: 0:+X(Red,3), 1:-X(Orange,11), 2:+Y(White,2), 3:-Y(Yellow,13), 4:+Z(Green,7), 5:-Z(Blue,5)
-    const FACES = [
-      { idx: 0, name: 'Red',    prime: 3,  rgb: '185, 0, 0',     normal: [ 1,  0,  0], u: [ 0,  0, -1], v: [ 0,  1,  0] },
-      { idx: 1, name: 'Orange', prime: 11, rgb: '255, 89, 0',    normal: [-1,  0,  0], u: [ 0,  0,  1], v: [ 0,  1,  0] },
-      { idx: 2, name: 'White',  prime: 2,  rgb: '255, 255, 255', normal: [ 0,  1,  0], u: [ 1,  0,  0], v: [ 0,  0, -1] },
-      { idx: 3, name: 'Yellow', prime: 13, rgb: '255, 213, 0',   normal: [ 0, -1,  0], u: [ 1,  0,  0], v: [ 0,  0,  1] },
-      { idx: 4, name: 'Green',  prime: 7,  rgb: '0, 155, 72',    normal: [ 0,  0,  1], u: [ 1,  0,  0], v: [ 0,  1,  0] },
-      { idx: 5, name: 'Blue',   prime: 5,  rgb: '0, 69, 173',    normal: [ 0,  0, -1], u: [-1,  0,  0], v: [ 0,  1,  0] }
-    ];
-
-    const MNEMONICS = {
-      60: "towrs", 84: "new", 220: "fight", 308: "vicissitude",
-      90: "bowre", 126: "god", 150: "space", 294: "fear",
-      1210: "chain'd", 550: "alone", 1694: "babel", 1078: "mercie",
-      585: "appetite", 819: "starrs", 2535: "clouds", 975: "satan",
-      3549: "metropolis", 1911: "presence", 7865: "harmonie", 9295: "attempt",
-      3575: "center", 11011: "powers", 13013: "fruit", 7007: "secret",
-      12: "tree", 20: "summons", 28: "insatiate", 44: "furious",
-      18: "seed", 45: "earth", 63: "hand", 117: "spirit",
-      50: "murmuring", 75: "meaning", 275: "motion", 325: "orbs",
-      98: "disobedience", 147: "perdition", 539: "cool", 637: "conquest",
-      242: "debate", 605: "sweet", 847: "toucht", 1573: "glories",
-      507: "hope", 845: "bloom", 1183: "pale", 1859: "wrauth"
-    };
-
-    // 2. Build all 54 Sticker Slots (6 centers, 24 edges, 24 corners)
-    const STICKERS = [];
-    for (let f = 0; f < 6; f++) {
-      for (let row = -1; row <= 1; row++) {
-        for (let col = -1; col <= 1; col++) {
-          const face = FACES[f];
-          // 3D position on cube surface (-1 to +1)
-          const pos = [
-            face.normal[0] + col * face.u[0] + row * face.v[0],
-            face.normal[1] + col * face.u[1] + row * face.v[1],
-            face.normal[2] + col * face.u[2] + row * face.v[2]
-          ];
-          const nonZero = Math.abs(pos[0]) + Math.abs(pos[1]) + Math.abs(pos[2]);
-          const type = nonZero === 1 ? 'center' : (nonZero === 2 ? 'edge' : 'corner');
-
-          // Determine which faces belong to this cubie piece
-          const pieceFaces = [];
-          if (pos[0] ===  1) pieceFaces.push(0);
-          if (pos[0] === -1) pieceFaces.push(1);
-          if (pos[1] ===  1) pieceFaces.push(2);
-          if (pos[1] === -1) pieceFaces.push(3);
-          if (pos[2] ===  1) pieceFaces.push(4);
-          if (pos[2] === -1) pieceFaces.push(5);
-
-          let number = null;
-          let word = null;
-          if (type !== 'center') {
-            const pieceProd = pieceFaces.reduce((acc, idx) => acc * FACES[idx].prime, 1);
-            number = pieceProd * face.prime;
-            word = MNEMONICS[number];
-          }
-
-          STICKERS.push({
-            id: `${f}_${row}_${col}`,
-            faceIdx: f,
-            row, col,
-            pos,
-            type,
-            number,
-            word
-          });
-        }
-      }
-    }
-
-    // 3. Scramble State & Legal 3x3 Move Engine
-    let currentColors = []; // length 54, stores faceIdx of sticker currently at slot i
-
-    function resetCubeColors() {
-      currentColors = STICKERS.map(s => s.faceIdx);
-    }
-
-    function applyQuarterTurn(axis, layerSign) {
-      // Rotate positions 90 degrees around axis (+1 = clockwise looking from +axis)
-      const nextColors = [...currentColors];
-      for (let i = 0; i < 54; i++) {
-        const s = STICKERS[i];
-        if (s.pos[axis] !== layerSign) continue;
-
-        let [x, y, z] = s.pos;
-        let [nx, ny, nz] = s.faceIdx === 0 ? [1,0,0] :
-                           s.faceIdx === 1 ? [-1,0,0] :
-                           s.faceIdx === 2 ? [0,1,0] :
-                           s.faceIdx === 3 ? [0,-1,0] :
-                           s.faceIdx === 4 ? [0,0,1] : [0,0,-1];
-
-        function rotVec([vx, vy, vz]) {
-          if (axis === 0) return [vx, -vz, vy];
-          if (axis === 1) return [vz, vy, -vx];
-          return [-vy, vx, vz];
-        }
-
-        const [rx, ry, rz] = rotVec([x, y, z]);
-        const [rnx, rny, rnz] = rotVec([nx, ny, nz]);
-        const targetFace = rnx === 1 ? 0 : rnx === -1 ? 1 : rny === 1 ? 2 : rny === -1 ? 3 : rnz === 1 ? 4 : 5;
-
-        const destIdx = STICKERS.findIndex(d =>
-          d.faceIdx === targetFace && d.pos[0] === rx && d.pos[1] === ry && d.pos[2] === rz
-        );
-        nextColors[destIdx] = currentColors[i];
-      }
-      currentColors = nextColors;
-    }
-
-    function scrambleCube() {
-      resetCubeColors();
-      const axes = [0, 1, 2];
-      const layers = [-1, 1];
-      let lastAxis = -1;
-      for (let m = 0; m < 25; m++) {
-        let axis = axes[Math.floor(Math.random() * 3)];
-        if (axis === lastAxis) axis = (axis + 1) % 3;
-        lastAxis = axis;
-        const layer = layers[Math.floor(Math.random() * 2)];
-        const turns = 1 + Math.floor(Math.random() * 3);
-        for (let t = 0; t < turns; t++) applyQuarterTurn(axis, layer);
-      }
-    }
-
-    // Compute the prime number & mnemonic of the piece currently sitting at slotIdx
-    function getActualStickerData(slotIdx) {
-      const slot = STICKERS[slotIdx];
-      const siblingIndices = STICKERS
-        .map((s, idx) => ({ s, idx }))
-        .filter(item => item.s.pos[0] === slot.pos[0] && item.s.pos[1] === slot.pos[1] && item.s.pos[2] === slot.pos[2])
-        .map(item => item.idx);
-
-      const pieceProd = siblingIndices.reduce((acc, idx) => acc * FACES[currentColors[idx]].prime, 1);
-      const stickerPrime = FACES[currentColors[slotIdx]].prime;
-      const number = pieceProd * stickerPrime;
-      return { number, word: MNEMONICS[number] };
-    }
-
-    // 4. Quiz State
-    let visibleCenters = [];
-    let targetSlotIdx = 0;
-    let requiredAnswers = []; // array of { label, number, word }
-    let answerStep = 0;
-    let completedCount = 0;
-    let deckQueue = [];
-    let deckTotal = 0;
-    let turnLocked = false;
-
-    // Camera rotation
-    let rotX = 0.5, rotY = -0.6, rotZ = 0;
-
-    function areAdjacentFaces(f1, f2) {
-      return f1 !== f2 && Math.floor(f1 / 2) !== Math.floor(f2 / 2);
-    }
-
-    function populateOrientationDropdowns() {
-      const topSel = document.getElementById('top-prime');
-      const ordered = [...FACES].sort((a, b) => a.prime - b.prime);
-      topSel.innerHTML = ordered.map(f => `<option value="${f.idx}">${f.prime} (${f.name})</option>`).join('');
-      onTopPrimeChange(false);
-    }
-
-    function onTopPrimeChange(triggerTurn = true) {
-      const topIdx = parseInt(document.getElementById('top-prime').value, 10);
-      const frontSel = document.getElementById('front-prime');
-      const prevFront = parseInt(frontSel.value, 10);
-      const validFronts = FACES.filter(f => areAdjacentFaces(topIdx, f.idx)).sort((a, b) => a.prime - b.prime);
-      frontSel.innerHTML = validFronts.map(f => `<option value="${f.idx}">${f.prime} (${f.name})</option>`).join('');
-      if (validFronts.some(f => f.idx === prevFront)) {
-        frontSel.value = prevFront;
-      }
-      if (triggerTurn) onSettingsChange();
-    }
-
-    function onOrientationModeChange() {
-      const mode = document.getElementById('orientation-mode').value;
-      const display = document.getElementById('display-mode').value;
-      if (display === 'nocenters' && mode !== 'fixed') {
-        document.getElementById('orientation-mode').value = 'fixed';
-      }
-      onSettingsChange();
-    }
-
-    function onSettingsChange() {
-      const display = document.getElementById('display-mode').value;
-      const orientSel = document.getElementById('orientation-mode');
-
-      // Enforce fixed orientation when "No Centers (Fixed Orientation)" is chosen
-      if (display === 'nocenters') {
-        orientSel.value = 'fixed';
-      }
-
-      document.getElementById('fixed-orient-group').classList.toggle('hidden', orientSel.value !== 'fixed');
-      document.getElementById('scramble-answer-group').classList.toggle('hidden', display !== 'full_scrambled');
-
-      completedCount = 0;
-      buildDeck();
-      startTurn();
-    }
-
-    function onInputModeChange() {
-      const mode = document.getElementById('input-mode').value;
-      const input = document.getElementById('answer-input');
-      document.getElementById('numpad-container').classList.toggle('hidden', mode !== 'number');
-      document.getElementById('keyboard-container').classList.toggle('hidden', mode !== 'word');
-      input.placeholder = mode === 'number' ? 'Enter number...' : 'Enter word...';
-      input.value = '';
-      input.focus();
-    }
-
-    function getFilteredStickerIndices() {
-      const filter = document.getElementById('piece-filter').value;
-      return STICKERS
-        .map((s, idx) => ({ s, idx }))
-        .filter(item => {
-          if (item.s.type === 'center') return false;
-          if (filter === 'edges') return item.s.type === 'edge';
-          if (filter === 'corners') return item.s.type === 'corner';
-          return true;
-        })
-        .map(item => item.idx);
-    }
-
-    function buildDeck() {
-      const pool = getFilteredStickerIndices();
-      for (let i = pool.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [pool[i], pool[j]] = [pool[j], pool[i]];
-      }
-      deckQueue = pool;
-      deckTotal = pool.length;
-    }
-
-    function setFixedCamera(topIdx, frontIdx) {
-      // Align cube so topIdx points UP (+Y) and frontIdx points FRONT (+Z), tilted slightly so all 6 faces show
-      const U = FACES[topIdx].normal;
-      const F = FACES[frontIdx].normal;
-      // Right vector R = U x F
-      const R = [
-        U[1]*F[2] - U[2]*F[1],
-        U[2]*F[0] - U[0]*F[2],
-        U[0]*F[1] - U[1]*F[0]
-      ];
-      window.fixedBasis = { R, U, F };
-    }
-
-    function startTurn() {
-      turnLocked = false;
-      answerStep = 0;
-      const input = document.getElementById('answer-input');
-      input.value = '';
-      document.getElementById('feedback').textContent = '';
-
-      const display = document.getElementById('display-mode').value;
-      const orientMode = document.getElementById('orientation-mode').value;
-      const sessionMode = document.getElementById('session-mode').value;
-
-      // Check deck completion
-      if (sessionMode === 'deck' && deckQueue.length === 0) {
-        turnLocked = true;
-        document.getElementById('status-bar').textContent = `Completed: ${completedCount} / ${deckTotal} — Deck Finished!`;
-        document.getElementById('prompt-label').textContent = 'All stickers in this set completed!';
-        document.getElementById('feedback').style.color = 'var(--good)';
-        document.getElementById('feedback').innerHTML = `<button class="btn btn-primary" onclick="onSettingsChange()">Restart Deck</button>`;
-        return;
-      }
-
-      // Pick target sticker
-      if (sessionMode === 'deck') {
-        targetSlotIdx = deckQueue.pop();
-        document.getElementById('status-bar').textContent = `Completed: ${completedCount} / ${deckTotal}`;
-      } else {
-        const pool = getFilteredStickerIndices();
-        targetSlotIdx = pool[Math.floor(Math.random() * pool.length)];
-        document.getElementById('status-bar').textContent = `Completed: ${completedCount}`;
-      }
-
-      // Cube state & centers
-      if (display === 'full_scrambled') {
-        scrambleCube();
-      } else {
-        resetCubeColors();
-      }
-
-      if (display === 'centers6') {
-        visibleCenters = [0, 1, 2, 3, 4, 5];
-      } else if (display === 'centers2') {
-        const c1 = Math.floor(Math.random() * 6);
-        const adj = [0, 1, 2, 3, 4, 5].filter(i => areAdjacentFaces(c1, i));
-        const c2 = adj[Math.floor(Math.random() * adj.length)];
-        visibleCenters = [c1, c2];
-      } else {
-        visibleCenters = [];
-      }
-
-      // Orientation & Top/Front banner
-      const banner = document.getElementById('orientation-banner');
-      if (orientMode === 'fixed') {
-        const topIdx = parseInt(document.getElementById('top-prime').value, 10);
-        const frontIdx = parseInt(document.getElementById('front-prime').value, 10);
-        setFixedCamera(topIdx, frontIdx);
-        rotX = 0.44;
-        rotY = -0.58;
-        rotZ = 0;
-        banner.textContent = display === 'nocenters_header'
-          ? `Top: ${FACES[topIdx].prime}   |   Front: ${FACES[frontIdx].prime}`
-          : '';
-      } else {
-        window.fixedBasis = null;
-        // Pick random Top & Front faces for orientation (and banner if enabled)
-        const topIdx = Math.floor(Math.random() * 6);
-        const adj = [0, 1, 2, 3, 4, 5].filter(i => areAdjacentFaces(topIdx, i));
-        const frontIdx = adj[Math.floor(Math.random() * adj.length)];
-
-        if (display === 'nocenters_header') {
-          setFixedCamera(topIdx, frontIdx);
-          rotX = 0.44;
-          rotY = -0.58;
-          rotZ = 0;
-          banner.textContent = `Top: ${FACES[topIdx].prime}   |   Front: ${FACES[frontIdx].prime}`;
-        } else {
-          banner.textContent = '';
-          const signX = Math.random() < 0.5 ? 1 : -1;
-          const signY = Math.random() < 0.5 ? 1 : -1;
-          rotX = signX * (0.42 + Math.random() * 0.22);
-          rotY = signY * (0.55 + Math.random() * 0.35);
-          rotZ = Math.random() * Math.PI * 2;
-        }
-      }
-
-      // Determine expected answers for this turn
-      const solvedSlot = STICKERS[targetSlotIdx];
-      if (display === 'full_scrambled') {
-        const scramTarget = document.getElementById('scramble-target').value;
-        const actualData = getActualStickerData(targetSlotIdx);
-        if (scramTarget === 'solved') {
-          requiredAnswers = [{ label: 'Solved Position Sticker', number: solvedSlot.number, word: solvedSlot.word }];
-        } else if (scramTarget === 'actual') {
-          requiredAnswers = [{ label: 'Actual Scrambled Sticker', number: actualData.number, word: actualData.word }];
-        } else {
-          requiredAnswers = [
-            { label: 'Step 1 of 2: Solved Position Sticker', number: solvedSlot.number, word: solvedSlot.word },
-            { label: 'Step 2 of 2: Actual Scrambled Sticker', number: actualData.number, word: actualData.word }
-          ];
-        }
-      } else {
-        requiredAnswers = [{ label: 'Identify the highlighted sticker', number: solvedSlot.number, word: solvedSlot.word }];
-      }
-
-      updatePromptLabel();
-      draw();
-      input.focus();
-    }
-
-    function updatePromptLabel() {
-      document.getElementById('prompt-label').textContent = requiredAnswers[answerStep].label;
-    }
-
-    // 5. 3D Canvas Rendering
-    const canvas = document.getElementById('cubeCanvas');
-    const ctx = canvas.getContext('2d');
-
-    const BASE_VERTS = [
-      [-1, -1,  1], [ 1, -1,  1], [ 1,  1,  1], [-1,  1,  1],
-      [-1, -1, -1], [ 1, -1, -1], [ 1,  1, -1], [-1,  1, -1]
-    ];
-    const EDGES = [
-      [0,1],[1,2],[2,3],[3,0],
-      [4,5],[5,6],[6,7],[7,4],
-      [0,4],[1,5],[2,6],[3,7]
-    ];
-
-    function transformPoint([x, y, z]) {
-      let bx = x, by = y, bz = z;
-      if (window.fixedBasis) {
-        const { R, U, F } = window.fixedBasis;
-        bx = x * R[0] + y * R[1] + z * R[2];
-        by = x * U[0] + y * U[1] + z * U[2];
-        bz = x * F[0] + y * F[1] + z * F[2];
-      }
-      let y1 = by * Math.cos(rotX) - bz * Math.sin(rotX);
-      let z1 = by * Math.sin(rotX) + bz * Math.cos(rotX);
-
-      let x2 = bx * Math.cos(rotY) + z1 * Math.sin(rotY);
-      let z2 = -bx * Math.sin(rotY) + z1 * Math.cos(rotY);
-
-      let x3 = x2 * Math.cos(rotZ) - y1 * Math.sin(rotZ);
-      let y3 = x2 * Math.sin(rotZ) + y1 * Math.cos(rotZ);
-      return [x3, y3, z2];
-    }
-
-    function project([x, y, z]) {
-      const fov = 450 / (4.9 - z);
-      return {
-        x: canvas.width / 2 + x * fov,
-        y: canvas.height / 2 - y * fov,
-        z
-      };
-    }
-
-    function getStickerQuad3D(s, pad = 0.06) {
-      const face = FACES[s.faceIdx];
-      const step = 2 / 3;
-      const u0 = s.col * step - step / 2 + pad;
-      const u1 = s.col * step + step / 2 - pad;
-      const v0 = s.row * step - step / 2 + pad;
-      const v1 = s.row * step + step / 2 - pad;
-
-      const corners = [
-        [u0, v0], [u1, v0], [u1, v1], [u0, v1]
-      ];
-      return corners.map(([cu, cv]) => [
-        face.normal[0] + cu * face.u[0] + cv * face.v[0],
-        face.normal[1] + cu * face.u[1] + cv * face.v[1],
-        face.normal[2] + cu * face.u[2] + cv * face.v[2]
-      ]);
-    }
-
-    function draw() {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      const display = document.getElementById('display-mode').value;
-      const isFullCube = display === 'full_solved' || display === 'full_scrambled';
-
-      const tVerts = BASE_VERTS.map(transformPoint);
-      const pVerts = tVerts.map(project);
-
-      // Back outer edges (when semi-transparent)
-      if (!isFullCube) {
-        for (const [a, b] of EDGES) {
-          if ((tVerts[a][2] + tVerts[b][2]) / 2 < 0) {
-            ctx.beginPath();
-            ctx.setLineDash([5, 5]);
-            ctx.moveTo(pVerts[a].x, pVerts[a].y);
-            ctx.lineTo(pVerts[b].x, pVerts[b].y);
-            ctx.strokeStyle = 'rgba(244, 244, 245, 0.26)';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-          }
-        }
-        ctx.setLineDash([]);
-      }
-
-      // Build renderable sticker list sorted back-to-front
-      const items = STICKERS.map((s, idx) => {
-        const quad3D = getStickerQuad3D(s, isFullCube ? 0.035 : 0.055).map(transformPoint);
-        const avgZ = quad3D.reduce((sum, p) => sum + p[2], 0) / 4;
-        const faceNorm3D = transformPoint(FACES[s.faceIdx].normal);
-        const faceOrigin3D = transformPoint([0, 0, 0]);
-        const dotFront = (faceNorm3D[2] - faceOrigin3D[2]) > 0;
-        return { s, idx, quad3D, avgZ, dotFront };
-      }).sort((a, b) => a.avgZ - b.avgZ);
-
-      for (const item of items) {
-        const { s, idx, quad3D, dotFront } = item;
-        const isTarget = idx === targetSlotIdx;
-        const isCenterVisible = s.type === 'center' && visibleCenters.includes(s.faceIdx);
-
-        if (isFullCube) {
-          // On a full solid Rubik's cube, draw black backing on front-facing faces & solid colored stickers
-          if (!dotFront) continue;
-
-          const q2D = quad3D.map(project);
-          const colorFace = FACES[currentColors[idx]];
-
-          ctx.beginPath();
-          ctx.moveTo(q2D[0].x, q2D[0].y);
-          for (let i = 1; i < 4; i++) ctx.lineTo(q2D[i].x, q2D[i].y);
-          ctx.closePath();
-
-          ctx.fillStyle = `rgb(${colorFace.rgb})`;
-          ctx.fill();
-
-          if (isTarget) {
-            // Clear high-contrast highlight around & inside the colored target sticker
-            ctx.lineWidth = 4;
-            ctx.strokeStyle = '#18181b';
-            ctx.stroke();
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = '#ffffff';
-            ctx.stroke();
-
-            const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
-            const cy = q2D.reduce((sum, p) => sum + p.y, 0) / 4;
-            ctx.beginPath();
-            ctx.arc(cx, cy, 8, 0, Math.PI * 2);
-            ctx.fillStyle = 'rgba(24, 24, 27, 0.82)';
-            ctx.fill();
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = '#ffffff';
-            ctx.stroke();
-          } else {
-            ctx.lineWidth = 2.5;
-            ctx.strokeStyle = '#09090b';
-            ctx.stroke();
-          }
-        } else {
-          // Semi-transparent cube mode: only draw visible centers and the highlighted target sticker
-          if (!isCenterVisible && !isTarget) continue;
-
-          const q2D = quad3D.map(project);
-          ctx.beginPath();
-          ctx.moveTo(q2D[0].x, q2D[0].y);
-          for (let i = 1; i < 4; i++) ctx.lineTo(q2D[i].x, q2D[i].y);
-          ctx.closePath();
-
-          if (isCenterVisible) {
-            const cFace = FACES[s.faceIdx];
-            ctx.fillStyle = `rgba(${cFace.rgb}, ${dotFront ? 0.92 : 0.72})`;
-            ctx.fill();
-            ctx.lineWidth = dotFront ? 1.8 : 1.2;
-            ctx.strokeStyle = dotFront ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.4)';
-            ctx.stroke();
-          } else if (isTarget) {
-            ctx.fillStyle = `rgba(161, 161, 170, ${dotFront ? 0.42 : 0.3})`;
-            ctx.fill();
-            ctx.save();
-            ctx.setLineDash([4, 3]);
-            ctx.lineWidth = dotFront ? 2.5 : 2;
-            ctx.strokeStyle = '#ffffff';
-            ctx.stroke();
-            ctx.restore();
-
-            const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
-            const cy = q2D.reduce((sum, p) => sum + p.y, 0) / 4;
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `bold ${dotFront ? 16 : 14}px system-ui, sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('?', cx, cy);
-          }
-        }
-      }
-
-      // Front outer wireframe edges (when semi-transparent)
-      if (!isFullCube) {
-        for (const [a, b] of EDGES) {
-          if ((tVerts[a][2] + tVerts[b][2]) / 2 >= 0) {
-            ctx.beginPath();
-            ctx.moveTo(pVerts[a].x, pVerts[a].y);
-            ctx.lineTo(pVerts[b].x, pVerts[b].y);
-            ctx.strokeStyle = 'rgba(244, 244, 245, 0.75)';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-          }
-        }
-      }
-    }
-
-    // 6. Drag-to-Rotate Support
-    let isDragging = false;
-    let lastX = 0, lastY = 0;
-
-    canvas.addEventListener('mousedown', e => { isDragging = true; lastX = e.clientX; lastY = e.clientY; });
-    window.addEventListener('mousemove', e => {
-      if (!isDragging) return;
-      rotY += (e.clientX - lastX) * 0.012;
-      rotX += (e.clientY - lastY) * 0.012;
-      lastX = e.clientX; lastY = e.clientY;
-      draw();
-    });
-    window.addEventListener('mouseup', () => isDragging = false);
-
-    canvas.addEventListener('touchstart', e => { isDragging = true; lastX = e.touches[0].clientX; lastY = e.touches[0].clientY; });
-    window.addEventListener('touchmove', e => {
-      if (!isDragging) return;
-      rotY += (e.touches[0].clientX - lastX) * 0.012;
-      rotX += (e.touches[0].clientY - lastY) * 0.012;
-      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
-      draw();
-    });
-    window.addEventListener('touchend', () => isDragging = false);
-
-    // 7. On-Screen Keyboard & Input Handling
-    function buildQwertyKeyboard() {
-      const rows = [
-        ['Q','W','E','R','T','Y','U','I','O','P'],
-        ['A','S','D','F','G','H','J','K','L',"'"],
-        ['Z','X','C','V','B','N','M','⌫','Clear']
-      ];
-      rows.forEach((keys, idx) => {
-        const container = document.getElementById(`row-${idx + 1}`);
-        container.innerHTML = keys.map(k => {
-          if (k === '⌫') return `<button class="btn" style="max-width:52px" onclick="backspaceInput()">⌫</button>`;
-          if (k === 'Clear') return `<button class="btn" style="max-width:64px" onclick="clearInput()">Clear</button>`;
-          return `<button class="btn" onclick="appendChar('${k.toLowerCase()}')">${k}</button>`;
-        }).join('');
-      });
-    }
-
-    function appendChar(ch) {
-      const input = document.getElementById('answer-input');
-      input.value += ch;
-      input.focus();
-    }
-    function backspaceInput() {
-      const input = document.getElementById('answer-input');
-      input.value = input.value.slice(0, -1);
-      input.focus();
-    }
-    function clearInput() {
-      const input = document.getElementById('answer-input');
-      input.value = '';
-      input.focus();
-    }
-
-    document.getElementById('answer-input').addEventListener('keydown', e => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        submitGuess();
-      }
-    });
-
-    function normalizeWord(str) {
-      return str.toLowerCase().trim().replace(/[^a-z]/g, '');
-    }
-
-    function submitGuess() {
-      if (turnLocked) return;
-      const input = document.getElementById('answer-input');
-      const raw = input.value.trim();
-      if (!raw) return;
-
-      const mode = document.getElementById('input-mode').value;
-      const target = requiredAnswers[answerStep];
-      const feedback = document.getElementById('feedback');
-
-      let isCorrect = false;
-      if (mode === 'number') {
-        const parsed = parseInt(raw.replace(/\D/g, ''), 10);
-        isCorrect = parsed === target.number;
-      } else {
-        isCorrect = normalizeWord(raw) === normalizeWord(target.word);
-      }
-
-      if (isCorrect) {
-        answerStep++;
-        input.value = '';
-        if (answerStep < requiredAnswers.length) {
-          feedback.style.color = 'var(--good)';
-          feedback.textContent = `First part right (${target.number} / ${target.word})! Now enter the second.`;
-          updatePromptLabel();
-        } else {
-          turnLocked = true;
-          completedCount++;
-          feedback.style.color = 'var(--good)';
-          const summary = requiredAnswers.map(a => `${a.number} (${a.word})`).join(' → ');
-          feedback.textContent = `Correct! ${summary}`;
-          setTimeout(startTurn, 1000);
-        }
-      } else {
-        feedback.style.color = 'var(--bad)';
-        feedback.textContent = `Not "${raw}" — try again!`;
-        input.select();
-      }
-    }
-
-    // 8. Voice Entry (Web Speech API)
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let recognition = null;
-    let isListening = false;
-
-    if (SpeechRecognition) {
-      recognition = new SpeechRecognition();
-      recognition.lang = 'en-US';
-      recognition.interimResults = false;
-      recognition.maxAlternatives = 3;
-
-      recognition.onstart = () => {
-        isListening = true;
-        const btn = document.getElementById('mic-btn');
-        btn.classList.add('listening');
-        btn.textContent = 'Listening...';
-      };
-
-      recognition.onend = () => {
-        isListening = false;
-        const btn = document.getElementById('mic-btn');
-        btn.classList.remove('listening');
-        btn.textContent = 'Mic';
-      };
-
-      recognition.onresult = (event) => {
-        const mode = document.getElementById('input-mode').value;
-        const transcript = event.results[0][0].transcript.trim();
-        const input = document.getElementById('answer-input');
-
-        if (mode === 'number') {
-          const digits = parseSpokenNumber(transcript);
-          input.value = digits !== null ? String(digits) : transcript;
-        } else {
-          // Match against closest mnemonic if speech engine heard a close homophone
-          const cleaned = normalizeWord(transcript);
-          const allWords = Object.values(MNEMONICS);
-          const exact = allWords.find(w => normalizeWord(w) === cleaned);
-          input.value = exact || transcript.toLowerCase();
-        }
-        submitGuess();
-      };
-    }
-
-    function toggleVoice() {
-      if (!recognition) {
-        document.getElementById('feedback').style.color = 'var(--bad)';
-        document.getElementById('feedback').textContent = 'Voice input is not supported in this browser.';
-        return;
-      }
-      if (isListening) {
-        recognition.stop();
-      } else {
-        recognition.start();
-      }
-    }
-
-    function parseSpokenNumber(text) {
-      const directDigits = text.replace(/[^0-9]/g, '');
-      if (directDigits.length > 0) return parseInt(directDigits, 10);
-
-      const small = {
-        zero:0, one:1, two:2, to:2, too:2, three:3, four:4, for:4, five:5,
-        six:6, seven:7, eight:8, ate:8, nine:9, ten:10, eleven:11, twelve:12,
-        thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17,
-        eighteen:18, nineteen:19, twenty:20, thirty:30, forty:40, fifty:50,
-        sixty:60, seventy:70, eighty:80, ninety:90
-      };
-      const words = text.toLowerCase().replace(/-/g, ' ').split(/\s+/);
-      let total = 0, current = 0, found = false;
-      for (const w of words) {
-        if (w in small) { current += small[w]; found = true; }
-        else if (w === 'hundred') { current = (current || 1) * 100; found = true; }
-        else if (w === 'thousand') { total += (current || 1) * 1000; current = 0; found = true; }
-      }
-      return found ? total + current : null;
-    }
-
-    // Initialize
-    populateOrientationDropdowns();
-    buildQwertyKeyboard();
-    onSettingsChange();
-  </script>
+  <!-- Settings Panel Underneath -->
+  <div class="controls-panel">
+    <div class="control-group">
+      <label>Cube Display Mode</label>
+      <select id="display-mode" onchange="onSettingsChange()">
+        <option value="centers6">6 Centers Colored</option>
+        <option value="centers2">2 Adjacent Centers Colored</option>
+        <option value="nocenters">No Centers (Fixed Orientation)</option>
+        <option value="nocenters_header">No Centers + [Top, Front] Primes</option>
+        <option value="full_solved">Full Cube (Solved)</option>
+        <option value="full_scrambled">Full Cube (Scrambled)</option>
+      </select>
+    </div>
+
+    <div class="control-group hidden" id="full-cube-mirror-group">
+      <label>Full-Cube Back Faces</label>
+      <select id="mirror-mode" onchange="saveSettings(); draw()">
+        <option value="mirrors">Faint Back Mirrors</option>
+        <option value="none">Opaque (Drag to Inspect)</option>
+      </select>
+    </div>
+
+    <div class="control-group hidden" id="scramble-answer-group">
+      <label>Scrambled Answer Target</label>
+      <select id="scramble-target" onchange="onSettingsChange()">
+        <option value="solved">Solved Position Sticker</option>
+        <option value="actual">Actual Scrambled Sticker</option>
+        <option value="both">Both (Solved, then Actual)</option>
+      </select>
+    </div>
+
+    <div class="control-group">
+      <label>Orientation Mode</label>
+      <select id="orientation-mode" onchange="onOrientationModeChange()">
+        <option value="random">Fully Random</option>
+        <option value="fixed_both">Fixed [Top, Front]</option>
+        <option value="fixed_top">Fixed Top Only</option>
+        <option value="fixed_front">Fixed Front Only</option>
+      </select>
+    </div>
+
+    <div class="control-group" id="random-orient-sub-group">
+      <label>Random Orientation Order</label>
+      <select id="random-orient-order" onchange="onSettingsChange()">
+        <option value="pure">Completely Random Each Turn</option>
+        <option value="deck24">All 24 Orientations (Random Walk)</option>
+      </select>
+    </div>
+
+    <div class="control-group hidden" id="fixed-top-group">
+      <label>Top Prime</label>
+      <select id="top-prime" onchange="onTopPrimeChange()"></select>
+    </div>
+
+    <div class="control-group hidden" id="fixed-front-group">
+      <label>Front Prime</label>
+      <select id="front-prime" onchange="onSettingsChange()"></select>
+    </div>
+
+    <div class="control-group hidden" id="fixed-view-group">
+      <label>Fixed View Angle</label>
+      <select id="fixed-view-angle" onchange="onSettingsChange()">
+        <option value="front_right">Front &amp; Right</option>
+        <option value="front_left">Front &amp; Left</option>
+        <option value="random_jitter">Random Tilt (Keep Top/Front)</option>
+      </select>
+    </div>
+
+    <div class="control-group">
+      <label>Sticker Set</label>
+      <select id="piece-filter" onchange="onSettingsChange()">
+        <option value="both">Edges &amp; Corners (48)</option>
+        <option value="edges">Edges Only (24)</option>
+        <option value="corners">Corners Only (24)</option>
+      </select>
+    </div>
+
+    <div class="control-group">
+      <label>Session Mode</label>
+      <select id="session-mode" onchange="onSettingsChange()">
+        <option value="endless">Endless</option>
+        <option value="deck">Once Through All (Deck)</option>
+      </select>
+    </div>
+
+    <div class="control-group" id="endless-counter-group">
+      <label>Completed Counter</label>
+      <select id="show-counter" onchange="saveSettings(); updateStatusBar()">
+        <option value="show">Show Count</option>
+        <option value="hide">Hide Count</option>
+      </select>
+    </div>
+
+    <div class="control-group">
+      <label>Input Mode</label>
+      <select id="input-mode" onchange="saveSettings(); onInputModeChange()">
+        <option value="number">Number (Numpad)</option>
+        <option value="word">Word (Keyboard)</option>
+      </select>
+    </div>
+
+    <div class="control-group">
+      <label>Voice Mode</label>
+      <select id="voice-continuous" onchange="saveSettings()">
+        <option value="continuous">Continuous (Auto-Listen)</option>
+        <option value="single">Single Turn per Click</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="settings-footer">
+    <span id="save-indicator">Settings auto-saved on this device</span>
+    <button class="btn" style="padding: 4px 10px; font-size: 0.78rem;" onclick="resetSavedSettings()">Reset Defaults</button>
+  </div>
+
+  <script src="app.js"></script>
 </body>
 </html>
