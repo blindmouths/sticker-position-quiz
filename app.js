@@ -22,6 +22,7 @@ function ensureDynamicUI() {
   if (scrambleGroup && !document.getElementById('pair-order-group')) {
     const style = document.createElement('style');
     style.textContent = `
+      button, .btn, .seg-btn, select, input { touch-action: manipulation; }
       .seg-row { display: flex; gap: 4px; background: #18181b; padding: 3px; border-radius: 6px; border: 1px solid var(--border); min-width: 0; }
       .seg-btn { flex: 1; background: transparent; color: var(--muted); border: none; border-radius: 4px; padding: 5px 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: all 0.12s; white-space: nowrap; }
       .seg-btn.active { background: #0284c7; color: #ffffff; }
