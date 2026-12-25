@@ -36,6 +36,7 @@ const VOICE_ALIASES = {
   pail: "pale", suite: "sweet",
   knew: "new", gnu: "new",
   men: "man",
+  serious: "furious",
   centre: "center", orb: "orbs",
   cloud: "clouds", power: "powers",
   trees: "tree",
