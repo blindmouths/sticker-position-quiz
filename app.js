@@ -724,13 +724,13 @@ function submitGuess(fromVoice = false) {
   }
 }
 
-// 5. Voice Recognition
+// 5. Phrase-Speed Voice Recognition
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognition = null;
 let isListening = false;
 let wantContinuous = false;
-let lastProcessedTranscript = '';
-let lastAcceptedNormalized = '';
+let consumedTokensByResult = {};
+let finalizedResults = {};
 
 if (SpeechRecognition) {
   recognition = new SpeechRecognition();
@@ -740,8 +740,8 @@ if (SpeechRecognition) {
 
   recognition.onstart = () => {
     isListening = true;
-    lastProcessedTranscript = '';
-    lastAcceptedNormalized = '';
+    consumedTokensByResult = {};
+    finalizedResults = {};
     const btn = document.getElementById('mic-btn');
     btn.classList.add('listening');
     btn.textContent = 'Stop';
@@ -761,75 +761,88 @@ if (SpeechRecognition) {
     if (turnLocked || requiredAnswers.length === 0) return;
     const mode = document.getElementById('input-mode').value;
     const input = document.getElementById('answer-input');
-    const candidatesToMatch = eitherOrderMode ? requiredAnswers : [requiredAnswers[0]];
-
-    let latestText = '';
-    let isFinal = false;
 
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const res = event.results[i];
-      if (res.isFinal) isFinal = true;
+      const consumedCount = consumedTokensByResult[i] || 0;
 
+      // Scan all alternatives for any unconsumed token matching a current target
       for (let alt = 0; alt < res.length; alt++) {
-        const candidate = res[alt].transcript.trim();
-        latestText = candidate;
+        const transcript = res[alt].transcript.trim();
+        const tokens = transcript.split(/\s+/).filter(Boolean);
+        const unconsumed = tokens.slice(consumedCount);
+        if (unconsumed.length === 0) continue;
 
-        if (mode === 'number') {
-          const num = parseSpokenNumber(candidate);
-          const hit = num !== null && candidatesToMatch.find(t => t.number === num);
-          if (hit) {
-            lastAcceptedNormalized = normalizeWord(candidate) || String(num);
-            input.value = String(num);
-            submitGuess(true);
-            if (document.getElementById('voice-continuous').value === 'single') {
-              wantContinuous = false;
-              recognition.stop();
-            } else {
-              try { recognition.stop(); } catch (e) {}
+        let localOffset = 0;
+        while (localOffset < unconsumed.length && !turnLocked && requiredAnswers.length > 0) {
+          const candidatesToMatch = eitherOrderMode ? requiredAnswers : [requiredAnswers[0]];
+          let matchedThisStep = false;
+
+          if (mode === 'number') {
+            // Try 1-to-3 word number chunks (e.g. "60", "two hundred", "thirty five hundred")
+            for (let span = Math.min(3, unconsumed.length - localOffset); span >= 1; span--) {
+              const phrase = unconsumed.slice(localOffset, localOffset + span).join(' ');
+              const num = parseSpokenNumber(phrase);
+              const hit = num !== null && candidatesToMatch.find(t => t.number === num);
+              if (hit) {
+                consumedTokensByResult[i] = consumedCount + localOffset + span;
+                localOffset += span;
+                input.value = String(num);
+                submitGuess(true);
+                matchedThisStep = true;
+                break;
+              }
             }
-            return;
-          }
-        } else {
-          const wordsToTest = [candidate, ...candidate.split(/\s+/)];
-          for (const w of wordsToTest) {
-            const resolved = resolveSpokenWord(w);
+          } else {
+            const word = unconsumed[localOffset];
+            const resolved = resolveSpokenWord(word);
             const hit = resolved && candidatesToMatch.find(t => normalizeWord(t.word) === normalizeWord(resolved));
             if (hit) {
-              lastAcceptedNormalized = normalizeWord(candidate);
+              consumedTokensByResult[i] = consumedCount + localOffset + 1;
+              localOffset += 1;
               input.value = hit.word;
               submitGuess(true);
-              if (document.getElementById('voice-continuous').value === 'single') {
-                wantContinuous = false;
-                recognition.stop();
-              } else {
-                try { recognition.stop(); } catch (e) {}
-              }
-              return;
+              matchedThisStep = true;
             }
           }
+
+          if (!matchedThisStep) break;
+        }
+
+        // If the entire turn just finished, stop mic only in Single mode (in Continuous mode, keep stream open!)
+        if (turnLocked) {
+          if (document.getElementById('voice-continuous').value === 'single') {
+            wantContinuous = false;
+            try { recognition.stop(); } catch (e) {}
+          }
+          return;
         }
       }
-    }
 
-    const normLatest = normalizeWord(latestText);
-    if (lastAcceptedNormalized && (normLatest === lastAcceptedNormalized || normLatest.startsWith(lastAcceptedNormalized))) {
-      return;
-    }
+      // Show remaining unconsumed words in the input box, and only flag an error if isFinal still has unconsumed speech
+      const primaryTokens = res[0].transcript.trim().split(/\s+/).filter(Boolean);
+      const remaining = primaryTokens.slice(consumedTokensByResult[i] || 0);
 
-    if (mode === 'number') {
-      const parsed = parseSpokenNumber(latestText);
-      input.value = parsed !== null ? String(parsed) : latestText;
-    } else {
-      const resolved = resolveSpokenWord(latestText);
-      input.value = resolved || latestText.toLowerCase();
-    }
+      if (remaining.length > 0 && !turnLocked && requiredAnswers.length > 0) {
+        const leftoverText = remaining.join(' ');
+        if (mode === 'number') {
+          const parsed = parseSpokenNumber(leftoverText);
+          input.value = parsed !== null ? String(parsed) : leftoverText;
+        } else {
+          const resolved = resolveSpokenWord(remaining[0]);
+          input.value = resolved || leftoverText.toLowerCase();
+        }
 
-    if (isFinal && latestText !== lastProcessedTranscript) {
-      lastProcessedTranscript = latestText;
-      submitGuess(false);
-      if (document.getElementById('voice-continuous').value === 'single') {
-        wantContinuous = false;
-        recognition.stop();
+        if (res.isFinal && !finalizedResults[i]) {
+          finalizedResults[i] = true;
+          submitGuess(false);
+          if (document.getElementById('voice-continuous').value === 'single') {
+            wantContinuous = false;
+            try { recognition.stop(); } catch (e) {}
+          }
+        }
+      } else if (res.isFinal) {
+        finalizedResults[i] = true;
       }
     }
   };
