@@ -240,7 +240,11 @@ function syncAdjacentFrontOptions(triggerTurn = true) {
   if (orientMode === 'fixed_both') {
     const validFronts = ordered.filter(f => areAdjacentFaces(topIdx, f.idx));
     frontSel.innerHTML = validFronts.map(f => `<option value="${f.idx}">${f.prime} (${f.name})</option>`).join('');
-    if (validFronts.some(f => f.idx === prevFront)) frontSel.value = prevFront;
+    if (validFronts.some(f => f.idx === prevFront)) {
+      frontSel.value = prevFront;
+    } else if (validFronts.length > 0) {
+      frontSel.value = validFronts[0].idx;
+    }
   } else {
     frontSel.innerHTML = ordered.map(f => `<option value="${f.idx}">${f.prime} (${f.name})</option>`).join('');
     if (ordered.some(f => f.idx === prevFront)) frontSel.value = prevFront;
@@ -301,9 +305,14 @@ function onSettingsChange() {
 
   if (display === 'nocenters' && orientMode === 'random') {
     document.getElementById('orientation-mode').value = 'fixed_both';
+    syncAdjacentFrontOptions(false);
   }
 
   const activeOrient = document.getElementById('orientation-mode').value;
+  if (activeOrient === 'fixed_both') {
+    syncAdjacentFrontOptions(false);
+  }
+
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const isScrambledBoth = display === 'full_scrambled' && (scramTarget === 'solved_actual' || scramTarget === 'actual_solved');
   const showPairOrder = pieceFilter === 'pair' && isScrambledBoth;
@@ -549,6 +558,10 @@ function startTurn() {
   if (orientMode === 'fixed_both') {
     topIdx = parseInt(document.getElementById('top-prime').value, 10);
     frontIdx = parseInt(document.getElementById('front-prime').value, 10);
+    if (!areAdjacentFaces(topIdx, frontIdx)) {
+      syncAdjacentFrontOptions(false);
+      frontIdx = parseInt(document.getElementById('front-prime').value, 10);
+    }
     setBasisFromTopFront(topIdx, frontIdx);
     applyFixedViewAngle();
   } else if (orientMode === 'fixed_top') {
@@ -717,6 +730,7 @@ let recognition = null;
 let isListening = false;
 let wantContinuous = false;
 let lastProcessedTranscript = '';
+let lastAcceptedNormalized = '';
 
 if (SpeechRecognition) {
   recognition = new SpeechRecognition();
@@ -727,6 +741,7 @@ if (SpeechRecognition) {
   recognition.onstart = () => {
     isListening = true;
     lastProcessedTranscript = '';
+    lastAcceptedNormalized = '';
     const btn = document.getElementById('mic-btn');
     btn.classList.add('listening');
     btn.textContent = 'Stop';
@@ -763,6 +778,7 @@ if (SpeechRecognition) {
           const num = parseSpokenNumber(candidate);
           const hit = num !== null && candidatesToMatch.find(t => t.number === num);
           if (hit) {
+            lastAcceptedNormalized = normalizeWord(candidate) || String(num);
             input.value = String(num);
             submitGuess(true);
             if (document.getElementById('voice-continuous').value === 'single') {
@@ -779,6 +795,7 @@ if (SpeechRecognition) {
             const resolved = resolveSpokenWord(w);
             const hit = resolved && candidatesToMatch.find(t => normalizeWord(t.word) === normalizeWord(resolved));
             if (hit) {
+              lastAcceptedNormalized = normalizeWord(candidate);
               input.value = hit.word;
               submitGuess(true);
               if (document.getElementById('voice-continuous').value === 'single') {
@@ -792,6 +809,11 @@ if (SpeechRecognition) {
           }
         }
       }
+    }
+
+    const normLatest = normalizeWord(latestText);
+    if (lastAcceptedNormalized && (normLatest === lastAcceptedNormalized || normLatest.startsWith(lastAcceptedNormalized))) {
+      return;
     }
 
     if (mode === 'number') {
@@ -849,7 +871,7 @@ function parseSpokenNumber(text) {
   return found ? total + current : null;
 }
 
-// 6. Self-Healing Init (auto-loads data.js & render.js if mobile browser cached old index.html)
+// 6. Self-Healing Init
 function initApp() {
   ensureDynamicUI();
   configureMobileInputSuppression();
