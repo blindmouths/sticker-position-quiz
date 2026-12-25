@@ -40,7 +40,9 @@ const VOICE_ALIASES = {
   cloud: "clouds", power: "powers",
   trees: "tree",
   seeds: "seed", hands: "hand",
-  summon: "summons", insatiable: "insatiate",
+  summon: "summons",
+  insatiable: "insatiate", insatiat: "insatiate", insatiet: "insatiate",
+  insatiated: "insatiate", insatiates: "insatiate", initiate: "insatiate",
   babels: "babel", babble: "babel"
 };
 
