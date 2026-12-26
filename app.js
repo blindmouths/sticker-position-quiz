@@ -10,6 +10,14 @@ function focusInputIfDesktop(selectText = false) {
 
 // 1. Dynamic UI Setup
 function ensureDynamicUI() {
+  // Rename "Faint Back Mirrors" -> "Mirrors"
+  const mirrorSel = document.getElementById('mirror-mode');
+  if (mirrorSel) {
+    const mirrorOpt = [...mirrorSel.options].find(o => o.value === 'mirrors');
+    if (mirrorOpt) mirrorOpt.textContent = 'Mirrors';
+  }
+
+  // Add "Corner + Edge Pair (24)" option to Sticker Set dropdown
   const pieceSel = document.getElementById('piece-filter');
   if (pieceSel && ![...pieceSel.options].some(o => o.value === 'pair')) {
     const opt = document.createElement('option');
@@ -18,6 +26,24 @@ function ensureDynamicUI() {
     pieceSel.appendChild(opt);
   }
 
+  // Add "Deck Tracks" dropdown next to Session Mode
+  const sessionSel = document.getElementById('session-mode');
+  const sessionGroup = sessionSel ? sessionSel.closest('.control-group') : null;
+  if (sessionGroup && !document.getElementById('deck-basis-group')) {
+    const deckGroup = document.createElement('div');
+    deckGroup.className = 'control-group hidden';
+    deckGroup.id = 'deck-basis-group';
+    deckGroup.innerHTML = `
+      <label>Deck Tracks</label>
+      <select id="deck-basis" onchange="onSettingsChange()">
+        <option value="solved">Solved Positions</option>
+        <option value="actual">Actual Scrambled Stickers</option>
+      </select>
+    `;
+    sessionGroup.parentNode.insertBefore(deckGroup, sessionGroup.nextSibling);
+  }
+
+  // Inject Segmented Pill Controls for 4-Answer Pair Order
   const scrambleGroup = document.getElementById('scramble-answer-group');
   if (scrambleGroup && !document.getElementById('pair-order-group')) {
     const style = document.createElement('style');
@@ -50,8 +76,8 @@ function ensureDynamicUI() {
     scrambleGroup.parentNode.insertBefore(group, scrambleGroup.nextSibling);
   }
 
+  // Mirror Sliders UI
   const group = document.getElementById('full-cube-mirror-group');
-  const mirrorSel = document.getElementById('mirror-mode');
   const canvasEl = document.getElementById('cubeCanvas');
   if (!group || !mirrorSel || !canvasEl) return;
 
@@ -121,7 +147,7 @@ const SETTING_IDS = [
   'display-mode', 'mirror-mode', 'mirror-size-slider', 'mirror-dist-slider',
   'scramble-target', 'orientation-mode', 'random-orient-order', 'top-prime',
   'front-prime', 'fixed-view-angle', 'piece-filter', 'session-mode',
-  'show-counter', 'input-mode', 'voice-continuous'
+  'deck-basis', 'show-counter', 'input-mode', 'voice-continuous'
 ];
 
 function setPairPref(type, val, triggerTurn = true) {
@@ -316,10 +342,14 @@ function onSettingsChange() {
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const isScrambledBoth = display === 'full_scrambled' && (scramTarget === 'solved_actual' || scramTarget === 'actual_solved');
   const showPairOrder = pieceFilter === 'pair' && isScrambledBoth;
+  const showDeckBasis = sessionMode === 'deck' && display === 'full_scrambled';
 
   document.getElementById('full-cube-mirror-group').classList.toggle('hidden', !isFullCube);
   updateMirrorSlidersVisibility();
   document.getElementById('scramble-answer-group').classList.toggle('hidden', display !== 'full_scrambled');
+
+  const deckBasisGroup = document.getElementById('deck-basis-group');
+  if (deckBasisGroup) deckBasisGroup.classList.toggle('hidden', !showDeckBasis);
 
   const pairOrderGroup = document.getElementById('pair-order-group');
   if (pairOrderGroup) {
@@ -377,6 +407,15 @@ function buildDeck() {
     deckQueue = shuffleArray(both).map(idx => [idx]);
   }
   deckTotal = deckQueue.length;
+}
+
+// Find which slot index currently holds a given actual sticker number after scrambling
+function findSlotHoldingActualNumber(targetNumber) {
+  for (let idx = 0; idx < 54; idx++) {
+    if (STICKERS[idx].type === 'center') continue;
+    if (getActualStickerData(idx).number === targetNumber) return idx;
+  }
+  return -1;
 }
 
 function updateStatusBar() {
@@ -510,6 +549,8 @@ function startTurn() {
   const orientMode = document.getElementById('orientation-mode').value;
   const sessionMode = document.getElementById('session-mode').value;
   const pieceFilter = document.getElementById('piece-filter').value;
+  const deckBasisEl = document.getElementById('deck-basis');
+  const deckTracksActual = sessionMode === 'deck' && display === 'full_scrambled' && deckBasisEl && deckBasisEl.value === 'actual';
 
   if (sessionMode === 'deck' && deckQueue.length === 0) {
     turnLocked = true;
@@ -520,8 +561,17 @@ function startTurn() {
     return;
   }
 
+  if (display === 'full_scrambled') scrambleCube();
+  else resetCubeColors();
+
   if (sessionMode === 'deck') {
-    targetSlotIndices = deckQueue.pop();
+    const deckItem = deckQueue.pop();
+    if (deckTracksActual) {
+      // Map each target actual sticker number to whichever slot it landed in after scrambling
+      targetSlotIndices = deckItem.map(origIdx => findSlotHoldingActualNumber(STICKERS[origIdx].number));
+    } else {
+      targetSlotIndices = deckItem;
+    }
   } else if (pieceFilter === 'pair') {
     const corners = getStickerIndicesByType('corner');
     const edges = getStickerIndicesByType('edge');
@@ -540,9 +590,6 @@ function startTurn() {
     targetSlotIndices = [both[Math.floor(Math.random() * both.length)]];
   }
   updateStatusBar();
-
-  if (display === 'full_scrambled') scrambleCube();
-  else resetCubeColors();
 
   if (display === 'centers6') {
     visibleCenters = [0, 1, 2, 3, 4, 5];
@@ -766,7 +813,6 @@ if (SpeechRecognition) {
       const res = event.results[i];
       const consumedCount = consumedTokensByResult[i] || 0;
 
-      // Scan all alternatives for any unconsumed token matching a current target
       for (let alt = 0; alt < res.length; alt++) {
         const transcript = res[alt].transcript.trim();
         const tokens = transcript.split(/\s+/).filter(Boolean);
@@ -779,7 +825,6 @@ if (SpeechRecognition) {
           let matchedThisStep = false;
 
           if (mode === 'number') {
-            // Try 1-to-3 word number chunks (e.g. "60", "two hundred", "thirty five hundred")
             for (let span = Math.min(3, unconsumed.length - localOffset); span >= 1; span--) {
               const phrase = unconsumed.slice(localOffset, localOffset + span).join(' ');
               const num = parseSpokenNumber(phrase);
@@ -809,7 +854,6 @@ if (SpeechRecognition) {
           if (!matchedThisStep) break;
         }
 
-        // If the entire turn just finished, stop mic only in Single mode (in Continuous mode, keep stream open!)
         if (turnLocked) {
           if (document.getElementById('voice-continuous').value === 'single') {
             wantContinuous = false;
@@ -819,7 +863,6 @@ if (SpeechRecognition) {
         }
       }
 
-      // Show remaining unconsumed words in the input box, and only flag an error if isFinal still has unconsumed speech
       const primaryTokens = res[0].transcript.trim().split(/\s+/).filter(Boolean);
       const remaining = primaryTokens.slice(consumedTokensByResult[i] || 0);
 
