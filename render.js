@@ -42,9 +42,7 @@ function getMirrorParams() {
 
 function project([x, y, z], useMirrorFov = false) {
   if (!useMirrorFov) {
-    // Scale FOV proportionally to the square canvas size (320px at 250x250)
-    const baseFov = (canvas.width / 250) * 320;
-    const fov = baseFov / (5.5 - z);
+    const fov = 430 / (5.5 - z);
     return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
   }
   const { scale, dist } = getMirrorParams();
@@ -114,14 +112,16 @@ function draw() {
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
 
-  // Keep canvas strictly 1:1 square so aspect-ratio CSS never stretches it into a cuboid
-  const targetSize = useMirrors ? 340 : 250;
-  if (canvas.width !== targetSize || canvas.height !== targetSize) {
-    canvas.width = targetSize;
-    canvas.height = targetSize;
-    canvas.style.maxWidth = targetSize + 'px';
-    canvas.style.height = '';
+  // Keep internal 340x340 resolution untouched so proportions & perspective are 100% original,
+  // and scale the square display box via CSS when mirrors are off
+  if (canvas.width !== 340 || canvas.height !== 340) {
+    canvas.width = 340;
+    canvas.height = 340;
   }
+  const displayBoxSize = useMirrors ? '340px' : '245px';
+  canvas.style.width = displayBoxSize;
+  canvas.style.height = displayBoxSize;
+  canvas.style.maxWidth = '100%';
 
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
