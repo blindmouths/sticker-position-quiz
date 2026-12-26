@@ -108,11 +108,17 @@ function isStickerStillHighlighted(slotIdx) {
 }
 
 function draw() {
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-
   const display = document.getElementById('display-mode').value;
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
+
+  const targetHeight = useMirrors ? 320 : 230;
+  if (canvas.height !== targetHeight) {
+    canvas.height = targetHeight;
+    canvas.style.height = targetHeight + 'px';
+  }
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
 
   const tVerts = BASE_VERTS.map(transformPoint);
   const pVerts = tVerts.map(v => project(v, useMirrors));
