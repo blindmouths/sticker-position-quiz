@@ -927,7 +927,7 @@ function parseSpokenNumber(text) {
   return found ? total + current : null;
 }
 
-// 6. Self-Healing Init
+// 6. Self-Healing Init (always fetches latest data.js & render.js with cache-buster)
 function initApp() {
   ensureDynamicUI();
   configureMobileInputSuppression();
@@ -951,7 +951,7 @@ function initApp() {
     });
   }
 
-  if (typeof FACES === 'undefined') await loadScript('data.js');
-  if (typeof draw !== 'function') await loadScript('render.js');
+  await loadScript('data.js');
+  await loadScript('render.js');
   initApp();
 })();
