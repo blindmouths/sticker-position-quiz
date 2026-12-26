@@ -35,8 +35,8 @@ function getMirrorParams() {
   const scaleEl = document.getElementById('mirror-size-slider');
   const distEl = document.getElementById('mirror-dist-slider');
   return {
-    scale: scaleEl ? parseFloat(scaleEl.value) : 1.25,
-    dist: distEl ? parseFloat(distEl.value) : 2.95
+    scale: scaleEl ? parseFloat(scaleEl.value) : 1.05,
+    dist: distEl ? parseFloat(distEl.value) : 2.65
   };
 }
 
@@ -46,8 +46,9 @@ function project([x, y, z], useMirrorFov = false) {
     return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
   }
   const { scale, dist } = getMirrorParams();
-  const camZ = 5.4 + (dist - 1.8) * 0.72 + (scale - 0.8) * 1.1;
-  const fov = 415 / (camZ - z);
+  // Exact original mirror camera at scale=1.05, dist=2.65 -> camZ=6.6, fov=395/(6.6-z)
+  const camZ = 6.6 + (dist - 2.65) * 0.65 + (scale - 1.05) * 0.9;
+  const fov = 395 / (camZ - z);
   return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
 }
 
@@ -112,7 +113,6 @@ function draw() {
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
 
-  // Keep internal 340x340 resolution and lock CSS box to an exact 1:1 square
   if (canvas.width !== 340 || canvas.height !== 340) {
     canvas.width = 340;
     canvas.height = 340;
