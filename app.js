@@ -118,14 +118,14 @@ function ensureDynamicUI() {
   box.innerHTML = `
     <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
       <span>Mirror Size</span>
-      <span id="mirror-size-val">1.25x</span>
+      <span id="mirror-size-val">1.05x</span>
     </div>
-    <input type="range" id="mirror-size-slider" min="0.8" max="2.6" step="0.05" value="1.25" oninput="onMirrorSliderChange()" />
+    <input type="range" id="mirror-size-slider" min="0.6" max="2.2" step="0.05" value="1.05" oninput="onMirrorSliderChange()" />
     <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
       <span>Mirror Distance</span>
-      <span id="mirror-dist-val">2.95</span>
+      <span id="mirror-dist-val">2.65</span>
     </div>
-    <input type="range" id="mirror-dist-slider" min="1.8" max="5.5" step="0.05" value="2.95" oninput="onMirrorSliderChange()" />
+    <input type="range" id="mirror-dist-slider" min="1.6" max="4.5" step="0.05" value="2.65" oninput="onMirrorSliderChange()" />
   `;
   canvasEl.parentNode.insertBefore(box, canvasEl.nextSibling);
 }
