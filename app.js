@@ -118,14 +118,14 @@ function ensureDynamicUI() {
   box.innerHTML = `
     <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
       <span>Mirror Size</span>
-      <span id="mirror-size-val">1.65x</span>
+      <span id="mirror-size-val">1.25x</span>
     </div>
-    <input type="range" id="mirror-size-slider" min="0.8" max="2.6" step="0.05" value="1.65" oninput="onMirrorSliderChange()" />
+    <input type="range" id="mirror-size-slider" min="0.8" max="2.6" step="0.05" value="1.25" oninput="onMirrorSliderChange()" />
     <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
       <span>Mirror Distance</span>
-      <span id="mirror-dist-val">3.65</span>
+      <span id="mirror-dist-val">2.95</span>
     </div>
-    <input type="range" id="mirror-dist-slider" min="1.8" max="5.5" step="0.05" value="3.65" oninput="onMirrorSliderChange()" />
+    <input type="range" id="mirror-dist-slider" min="1.8" max="5.5" step="0.05" value="2.95" oninput="onMirrorSliderChange()" />
   `;
   canvasEl.parentNode.insertBefore(box, canvasEl.nextSibling);
 }
@@ -409,7 +409,6 @@ function buildDeck() {
   deckTotal = deckQueue.length;
 }
 
-// Find which slot index currently holds a given actual sticker number after scrambling
 function findSlotHoldingActualNumber(targetNumber) {
   for (let idx = 0; idx < 54; idx++) {
     if (STICKERS[idx].type === 'center') continue;
@@ -567,7 +566,6 @@ function startTurn() {
   if (sessionMode === 'deck') {
     const deckItem = deckQueue.pop();
     if (deckTracksActual) {
-      // Map each target actual sticker number to whichever slot it landed in after scrambling
       targetSlotIndices = deckItem.map(origIdx => findSlotHoldingActualNumber(STICKERS[origIdx].number));
     } else {
       targetSlotIndices = deckItem;
@@ -927,7 +925,7 @@ function parseSpokenNumber(text) {
   return found ? total + current : null;
 }
 
-// 6. Self-Healing Init (always fetches latest data.js & render.js with cache-buster)
+// 6. Self-Healing Init
 function initApp() {
   ensureDynamicUI();
   configureMobileInputSuppression();
