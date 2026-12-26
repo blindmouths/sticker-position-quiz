@@ -35,8 +35,8 @@ function getMirrorParams() {
   const scaleEl = document.getElementById('mirror-size-slider');
   const distEl = document.getElementById('mirror-dist-slider');
   return {
-    scale: scaleEl ? parseFloat(scaleEl.value) : 1.65,
-    dist: distEl ? parseFloat(distEl.value) : 3.65
+    scale: scaleEl ? parseFloat(scaleEl.value) : 1.25,
+    dist: distEl ? parseFloat(distEl.value) : 2.95
   };
 }
 
@@ -46,8 +46,8 @@ function project([x, y, z], useMirrorFov = false) {
     return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
   }
   const { scale, dist } = getMirrorParams();
-  const camZ = 5.6 + (dist - 1.8) * 0.75 + (scale - 0.8) * 1.15;
-  const fov = 410 / (camZ - z);
+  const camZ = 5.4 + (dist - 1.8) * 0.72 + (scale - 0.8) * 1.1;
+  const fov = 415 / (camZ - z);
   return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
 }
 
@@ -112,16 +112,18 @@ function draw() {
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
 
-  // Keep internal 340x340 resolution untouched so proportions & perspective are 100% original,
-  // and scale the square display box via CSS when mirrors are off
+  // Keep internal 340x340 resolution and lock CSS box to an exact 1:1 square
   if (canvas.width !== 340 || canvas.height !== 340) {
     canvas.width = 340;
     canvas.height = 340;
   }
-  const displayBoxSize = useMirrors ? '340px' : '245px';
-  canvas.style.width = displayBoxSize;
-  canvas.style.height = displayBoxSize;
-  canvas.style.maxWidth = '100%';
+  const boxPx = useMirrors ? '340px' : '255px';
+  canvas.style.setProperty('width', boxPx, 'important');
+  canvas.style.setProperty('height', boxPx, 'important');
+  canvas.style.setProperty('max-width', '92vw', 'important');
+  canvas.style.setProperty('aspect-ratio', '1 / 1', 'important');
+  canvas.style.setProperty('align-self', 'center', 'important');
+  canvas.style.setProperty('flex-shrink', '0', 'important');
 
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
