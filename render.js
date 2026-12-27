@@ -41,14 +41,8 @@ function getMirrorParams() {
 }
 
 function project([x, y, z], useMirrorFov = false) {
-  if (!useMirrorFov) {
-    const fov = 430 / (5.5 - z);
-    return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
-  }
-  const { scale, dist } = getMirrorParams();
-  // Exact original mirror camera at scale=1.05, dist=2.65 -> camZ=6.6, fov=395/(6.6-z)
-  const camZ = 6.6 + (dist - 2.65) * 0.65 + (scale - 1.05) * 0.9;
-  const fov = 395 / (camZ - z);
+  // Constant camera distance so the center cube never shrinks or grows when adjusting sliders
+  const fov = useMirrorFov ? 395 / (6.6 - z) : 430 / (5.5 - z);
   return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
 }
 
@@ -109,23 +103,11 @@ function isStickerStillHighlighted(slotIdx) {
 }
 
 function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
   const display = document.getElementById('display-mode').value;
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
-
-  if (canvas.width !== 340 || canvas.height !== 340) {
-    canvas.width = 340;
-    canvas.height = 340;
-  }
-  const boxPx = useMirrors ? '340px' : '255px';
-  canvas.style.setProperty('width', boxPx, 'important');
-  canvas.style.setProperty('height', boxPx, 'important');
-  canvas.style.setProperty('max-width', '92vw', 'important');
-  canvas.style.setProperty('aspect-ratio', '1 / 1', 'important');
-  canvas.style.setProperty('align-self', 'center', 'important');
-  canvas.style.setProperty('flex-shrink', '0', 'important');
-
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
 
   const tVerts = BASE_VERTS.map(transformPoint);
   const pVerts = tVerts.map(v => project(v, useMirrors));
