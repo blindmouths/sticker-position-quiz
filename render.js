@@ -1,4 +1,4 @@
-// 3D Canvas Rendering + Dynamic Back Mirrors + Drag-to-Rotate + Double-Tap Hit Testing
+// 3D Canvas Rendering + Dynamic Back Mirrors + Drag-to-Rotate + Tap Hit Testing
 const canvas = document.getElementById('cubeCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -99,14 +99,12 @@ function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff') {
 function isStickerHighlighted(slotIdx) {
   const isFindMode = typeof isFindOnCubeMode === 'function' && isFindOnCubeMode();
   if (isFindMode) {
-    // In Find mode, highlight stickers as the user finds them (or on turn completion)
     return Array.isArray(foundSlotsThisTurn) && foundSlotsThisTurn.includes(slotIdx);
   }
   if (turnLocked) return targetSlotIndices.includes(slotIdx);
   return requiredAnswers.some(ans => ans.slotIdx === slotIdx);
 }
 
-// Point-in-convex-quad test in 2D canvas coordinates
 function pointInQuad(px, py, quad) {
   let sign = 0;
   for (let i = 0; i < 4; i++) {
@@ -142,7 +140,7 @@ function hitTestStickerAtCanvasPos(cx, cy) {
       const avgZ = q3D.reduce((sum, p) => sum + p[2], 0) / 4;
       const q2D = q3D.map(v => project(v, useMirrors));
       if (pointInQuad(cx, cy, q2D)) {
-        hits.push({ idx, avgZ: avgZ + 10 }); // Front faces always take priority over mirrors
+        hits.push({ idx, avgZ: avgZ + 10 });
       }
     } else if (useMirrors) {
       const mq3D = getMirroredQuad3D(s, 0.01).map(transformPoint);
@@ -342,13 +340,11 @@ function draw() {
   }
 }
 
-// Drag-to-Rotate + Double-Tap Detection
+// Drag-to-Rotate + Single-Tap Detection
 let isDragging = false;
 let dragMoved = false;
 let downX = 0, downY = 0;
 let lastX = 0, lastY = 0;
-let lastTapTime = 0;
-let lastTapSlotIdx = -1;
 
 function handleCanvasTapCandidate(clientX, clientY) {
   if (typeof isFindOnCubeMode !== 'function' || !isFindOnCubeMode()) return;
@@ -358,16 +354,8 @@ function handleCanvasTapCandidate(clientX, clientY) {
   const hitSlot = hitTestStickerAtCanvasPos(cx, cy);
   if (hitSlot === -1) return;
 
-  const now = Date.now();
-  if (hitSlot === lastTapSlotIdx && (now - lastTapTime) <= 420) {
-    lastTapTime = 0;
-    lastTapSlotIdx = -1;
-    if (typeof handleStickerDoubleTap === 'function') {
-      handleStickerDoubleTap(hitSlot);
-    }
-  } else {
-    lastTapTime = now;
-    lastTapSlotIdx = hitSlot;
+  if (typeof handleStickerTap === 'function') {
+    handleStickerTap(hitSlot);
   }
 }
 
