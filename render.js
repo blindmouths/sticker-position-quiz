@@ -1,4 +1,4 @@
-// 3D Canvas Rendering + Dynamic Back Mirrors + Drag-to-Rotate
+// 3D Canvas Rendering + Dynamic Back Mirrors + Drag-to-Rotate + Double-Tap Hit Testing
 const canvas = document.getElementById('cubeCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -41,7 +41,6 @@ function getMirrorParams() {
 }
 
 function project([x, y, z], useMirrorFov = false) {
-  // Constant camera distance so the center cube never shrinks or grows when adjusting sliders
   const fov = useMirrorFov ? 395 / (6.6 - z) : 430 / (5.5 - z);
   return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
 }
@@ -78,12 +77,12 @@ function getMirroredQuad3D(s, pad = 0.04) {
   });
 }
 
-function drawStickerHighlight(q2D, isMirror = false) {
+function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff') {
   ctx.lineWidth = isMirror ? 3.5 : 4;
   ctx.strokeStyle = '#18181b';
   ctx.stroke();
   ctx.lineWidth = isMirror ? 1.8 : 2;
-  ctx.strokeStyle = '#ffffff';
+  ctx.strokeStyle = color;
   ctx.stroke();
 
   const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
@@ -93,13 +92,84 @@ function drawStickerHighlight(q2D, isMirror = false) {
   ctx.fillStyle = 'rgba(24, 24, 27, 0.85)';
   ctx.fill();
   ctx.lineWidth = 1.8;
-  ctx.strokeStyle = '#ffffff';
+  ctx.strokeStyle = color;
   ctx.stroke();
 }
 
-function isStickerStillHighlighted(slotIdx) {
+function isStickerHighlighted(slotIdx) {
+  const isFindMode = typeof isFindOnCubeMode === 'function' && isFindOnCubeMode();
+  if (isFindMode) {
+    // In Find mode, highlight stickers as the user finds them (or on turn completion)
+    return Array.isArray(foundSlotsThisTurn) && foundSlotsThisTurn.includes(slotIdx);
+  }
   if (turnLocked) return targetSlotIndices.includes(slotIdx);
   return requiredAnswers.some(ans => ans.slotIdx === slotIdx);
+}
+
+// Point-in-convex-quad test in 2D canvas coordinates
+function pointInQuad(px, py, quad) {
+  let sign = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = quad[i];
+    const b = quad[(i + 1) % 4];
+    const cross = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+    if (Math.abs(cross) < 1e-6) continue;
+    const s = cross > 0 ? 1 : -1;
+    if (sign === 0) sign = s;
+    else if (sign !== s) return false;
+  }
+  return sign !== 0;
+}
+
+function hitTestStickerAtCanvasPos(cx, cy) {
+  const display = document.getElementById('display-mode').value;
+  const isFullCube = display === 'full_solved' || display === 'full_scrambled';
+  const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
+  const origin3D = transformPoint([0, 0, 0]);
+
+  const faceFacing = FACES.map(f => {
+    const n3D = transformPoint(f.normal);
+    return (n3D[2] - origin3D[2]) > 0;
+  });
+
+  const hits = [];
+  for (let idx = 0; idx < 54; idx++) {
+    const s = STICKERS[idx];
+    if (s.type === 'center') continue;
+
+    if (faceFacing[s.faceIdx]) {
+      const q3D = getStickerQuad3D(s, 0.01).map(transformPoint);
+      const avgZ = q3D.reduce((sum, p) => sum + p[2], 0) / 4;
+      const q2D = q3D.map(v => project(v, useMirrors));
+      if (pointInQuad(cx, cy, q2D)) {
+        hits.push({ idx, avgZ: avgZ + 10 }); // Front faces always take priority over mirrors
+      }
+    } else if (useMirrors) {
+      const mq3D = getMirroredQuad3D(s, 0.01).map(transformPoint);
+      const avgZ = mq3D.reduce((sum, p) => sum + p[2], 0) / 4;
+      const mq2D = mq3D.map(v => project(v, true));
+      if (pointInQuad(cx, cy, mq2D)) {
+        hits.push({ idx, avgZ });
+      }
+    }
+  }
+
+  if (hits.length === 0) return -1;
+  hits.sort((a, b) => b.avgZ - a.avgZ);
+  return hits[0].idx;
+}
+
+let wrongTapSlotIdx = -1;
+let wrongTapTimer = null;
+
+function flashWrongTapOnCube(slotIdx) {
+  wrongTapSlotIdx = slotIdx;
+  if (wrongTapTimer) clearTimeout(wrongTapTimer);
+  draw();
+  wrongTapTimer = setTimeout(() => {
+    wrongTapSlotIdx = -1;
+    draw();
+  }, 550);
 }
 
 function draw() {
@@ -149,17 +219,19 @@ function draw() {
 
         const mq2D = getMirroredQuad3D(s, 0.04).map(transformPoint).map(v => project(v, true));
         const cFace = FACES[currentColors[idx]];
-        const isTarget = isStickerStillHighlighted(idx);
+        const isTarget = isStickerHighlighted(idx);
+        const isWrong = idx === wrongTapSlotIdx;
 
         ctx.beginPath();
         ctx.moveTo(mq2D[0].x, mq2D[0].y);
         for (let i = 1; i < 4; i++) ctx.lineTo(mq2D[i].x, mq2D[i].y);
         ctx.closePath();
 
-        ctx.fillStyle = `rgba(${cFace.rgb}, ${isTarget ? 0.72 : 0.42})`;
+        ctx.fillStyle = `rgba(${cFace.rgb}, ${(isTarget || isWrong) ? 0.78 : 0.42})`;
         ctx.fill();
 
-        if (isTarget) drawStickerHighlight(mq2D, true);
+        if (isWrong) drawStickerHighlight(mq2D, true, '#ef4444');
+        else if (isTarget) drawStickerHighlight(mq2D, true, '#22c55e');
         else {
           ctx.lineWidth = 1.2;
           ctx.strokeStyle = 'rgba(9, 9, 11, 0.55)';
@@ -192,7 +264,8 @@ function draw() {
 
   for (const item of items) {
     const { s, idx, quad3D, dotFront } = item;
-    const isTarget = isStickerStillHighlighted(idx);
+    const isTarget = isStickerHighlighted(idx);
+    const isWrong = idx === wrongTapSlotIdx;
     const isCenterVisible = s.type === 'center' && visibleCenters.includes(s.faceIdx);
 
     if (isFullCube) {
@@ -208,14 +281,15 @@ function draw() {
       ctx.fillStyle = `rgb(${colorFace.rgb})`;
       ctx.fill();
 
-      if (isTarget) drawStickerHighlight(q2D, false);
+      if (isWrong) drawStickerHighlight(q2D, false, '#ef4444');
+      else if (isTarget) drawStickerHighlight(q2D, false, '#ffffff');
       else {
         ctx.lineWidth = 2.5;
         ctx.strokeStyle = '#09090b';
         ctx.stroke();
       }
     } else {
-      if (!isCenterVisible && !isTarget) continue;
+      if (!isCenterVisible && !isTarget && !isWrong) continue;
       const q2D = quad3D.map(v => project(v, false));
 
       ctx.beginPath();
@@ -230,23 +304,26 @@ function draw() {
         ctx.lineWidth = dotFront ? 1.8 : 1.2;
         ctx.strokeStyle = dotFront ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.4)';
         ctx.stroke();
-      } else if (isTarget) {
-        ctx.fillStyle = `rgba(161, 161, 170, ${dotFront ? 0.42 : 0.3})`;
+      } else if (isTarget || isWrong) {
+        const strokeCol = isWrong ? '#ef4444' : '#ffffff';
+        ctx.fillStyle = isWrong
+          ? 'rgba(239, 68, 68, 0.35)'
+          : `rgba(161, 161, 170, ${dotFront ? 0.42 : 0.3})`;
         ctx.fill();
         ctx.save();
         ctx.setLineDash([4, 3]);
         ctx.lineWidth = dotFront ? 2.5 : 2;
-        ctx.strokeStyle = '#ffffff';
+        ctx.strokeStyle = strokeCol;
         ctx.stroke();
         ctx.restore();
 
         const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
         const cy = q2D.reduce((sum, p) => sum + p.y, 0) / 4;
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = strokeCol;
         ctx.font = `bold ${dotFront ? 16 : 14}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('?', cx, cy);
+        ctx.fillText(isWrong ? '✕' : '?', cx, cy);
       }
     }
   }
@@ -265,25 +342,73 @@ function draw() {
   }
 }
 
+// Drag-to-Rotate + Double-Tap Detection
 let isDragging = false;
+let dragMoved = false;
+let downX = 0, downY = 0;
 let lastX = 0, lastY = 0;
+let lastTapTime = 0;
+let lastTapSlotIdx = -1;
 
-canvas.addEventListener('mousedown', e => { isDragging = true; lastX = e.clientX; lastY = e.clientY; });
+function handleCanvasTapCandidate(clientX, clientY) {
+  if (typeof isFindOnCubeMode !== 'function' || !isFindOnCubeMode()) return;
+  const rect = canvas.getBoundingClientRect();
+  const cx = ((clientX - rect.left) / rect.width) * canvas.width;
+  const cy = ((clientY - rect.top) / rect.height) * canvas.height;
+  const hitSlot = hitTestStickerAtCanvasPos(cx, cy);
+  if (hitSlot === -1) return;
+
+  const now = Date.now();
+  if (hitSlot === lastTapSlotIdx && (now - lastTapTime) <= 420) {
+    lastTapTime = 0;
+    lastTapSlotIdx = -1;
+    if (typeof handleStickerDoubleTap === 'function') {
+      handleStickerDoubleTap(hitSlot);
+    }
+  } else {
+    lastTapTime = now;
+    lastTapSlotIdx = hitSlot;
+  }
+}
+
+canvas.addEventListener('mousedown', e => {
+  isDragging = true;
+  dragMoved = false;
+  downX = lastX = e.clientX;
+  downY = lastY = e.clientY;
+});
 window.addEventListener('mousemove', e => {
   if (!isDragging) return;
+  if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) dragMoved = true;
   rotY += (e.clientX - lastX) * 0.012;
   rotX += (e.clientY - lastY) * 0.012;
   lastX = e.clientX; lastY = e.clientY;
   draw();
 });
-window.addEventListener('mouseup', () => isDragging = false);
+window.addEventListener('mouseup', e => {
+  if (isDragging && !dragMoved) {
+    handleCanvasTapCandidate(e.clientX, e.clientY);
+  }
+  isDragging = false;
+});
 
-canvas.addEventListener('touchstart', e => { isDragging = true; lastX = e.touches[0].clientX; lastY = e.touches[0].clientY; });
+canvas.addEventListener('touchstart', e => {
+  isDragging = true;
+  dragMoved = false;
+  downX = lastX = e.touches[0].clientX;
+  downY = lastY = e.touches[0].clientY;
+});
 window.addEventListener('touchmove', e => {
   if (!isDragging) return;
+  if (Math.hypot(e.touches[0].clientX - downX, e.touches[0].clientY - downY) > 8) dragMoved = true;
   rotY += (e.touches[0].clientX - lastX) * 0.012;
   rotX += (e.touches[0].clientY - lastY) * 0.012;
   lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
   draw();
 });
-window.addEventListener('touchend', () => isDragging = false);
+window.addEventListener('touchend', e => {
+  if (isDragging && !dragMoved && e.changedTouches && e.changedTouches.length > 0) {
+    handleCanvasTapCandidate(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+  }
+  isDragging = false;
+});
