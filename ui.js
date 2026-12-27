@@ -1,0 +1,394 @@
+// Dynamic UI Controls, Factor Filter Matrix, and Settings Persistence
+const PRIME_FACES_ORDERED = [
+  { prime: 2,  name: 'White',  rgb: '255, 255, 255' },
+  { prime: 3,  name: 'Red',    rgb: '185, 0, 0' },
+  { prime: 5,  name: 'Blue',   rgb: '0, 69, 173' },
+  { prime: 7,  name: 'Green',  rgb: '0, 155, 72' },
+  { prime: 11, name: 'Orange', rgb: '255, 89, 0' },
+  { prime: 13, name: 'Yellow', rgb: '255, 213, 0' }
+];
+let factorFilterEnabled = false;
+let factorRules = { 2: 'any', 3: 'any', 5: 'any', 7: 'any', 11: 'any', 13: 'any' };
+let pairGroupBy = 'piece';
+let pairPieceOrder = 'corner_edge';
+
+const STORAGE_KEY = 'rubiks_prime_trainer_settings_v1';
+const SETTING_IDS = [
+  'quiz-mode', 'display-mode', 'mirror-mode', 'mirror-size-slider', 'mirror-dist-slider',
+  'scramble-target', 'orientation-mode', 'random-orient-order', 'top-prime',
+  'front-prime', 'fixed-view-angle', 'piece-filter', 'session-mode',
+  'deck-basis', 'show-counter', 'input-mode', 'voice-continuous'
+];
+
+function stickerMatchesRules(num, rules) {
+  if (!num) return false;
+  for (const { prime } of PRIME_FACES_ORDERED) {
+    const rule = rules[prime] || 'any';
+    if (rule === 'any') continue;
+    const divP = (num % prime) === 0;
+    const divP2 = (num % (prime * prime)) === 0;
+    if (rule === 'div_p' && !divP) return false;
+    if (rule === 'div_p2' && !divP2) return false;
+    if (rule === 'not_p2' && (!divP || divP2)) return false;
+    if (rule === 'no_p' && divP) return false;
+  }
+  return true;
+}
+
+function getPoolForPieceAndRules(pieceFilter, useFactors, rules) {
+  const edges = STICKERS
+    .map((s, idx) => ({ s, idx }))
+    .filter(item => item.s.type === 'edge' && (!useFactors || stickerMatchesRules(item.s.number, rules)))
+    .map(item => item.idx);
+
+  const corners = STICKERS
+    .map((s, idx) => ({ s, idx }))
+    .filter(item => item.s.type === 'corner' && (!useFactors || stickerMatchesRules(item.s.number, rules)))
+    .map(item => item.idx);
+
+  if (pieceFilter === 'edges') return { items: edges, valid: edges.length > 0, countText: `${edges.length} edge${edges.length === 1 ? '' : 's'}` };
+  if (pieceFilter === 'corners') return { items: corners, valid: corners.length > 0, countText: `${corners.length} corner${corners.length === 1 ? '' : 's'}` };
+  if (pieceFilter === 'pair') {
+    const pairCount = Math.min(corners.length, edges.length);
+    return { corners, edges, valid: pairCount > 0, countText: `${pairCount} pair${pairCount === 1 ? '' : 's'} (${corners.length}C, ${edges.length}E)` };
+  }
+  const both = [...edges, ...corners];
+  return { items: both, valid: both.length > 0, countText: `${both.length} sticker${both.length === 1 ? '' : 's'}` };
+}
+
+function ensureDynamicUI() {
+  const mirrorSel = document.getElementById('mirror-mode');
+  if (mirrorSel) {
+    const mirrorOpt = [...mirrorSel.options].find(o => o.value === 'mirrors');
+    if (mirrorOpt) mirrorOpt.textContent = 'Mirrors';
+  }
+
+  const displaySel = document.getElementById('display-mode');
+  const displayGroup = displaySel ? displaySel.closest('.control-group') : null;
+  if (displayGroup && !document.getElementById('quiz-mode-group')) {
+    const modeGroup = document.createElement('div');
+    modeGroup.className = 'control-group';
+    modeGroup.id = 'quiz-mode-group';
+    modeGroup.style.gridColumn = '1 / -1';
+    modeGroup.innerHTML = `
+      <label>Mode</label>
+      <select id="quiz-mode" onchange="onSettingsChange()">
+        <option value="identify">Identify Sticker (Type or Speak)</option>
+        <option value="find">Find on Cube (Tap Sticker)</option>
+      </select>
+    `;
+    displayGroup.parentNode.insertBefore(modeGroup, displayGroup);
+  }
+
+  const pieceSel = document.getElementById('piece-filter');
+  const pieceGroup = pieceSel ? pieceSel.closest('.control-group') : null;
+  if (pieceSel && ![...pieceSel.options].some(o => o.value === 'pair')) {
+    const opt = document.createElement('option');
+    opt.value = 'pair';
+    opt.textContent = 'Corner + Edge Pair (24)';
+    pieceSel.appendChild(opt);
+  }
+
+  if (pieceGroup && !document.getElementById('toggle-factor-btn')) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; gap: 6px; width: 100%; min-width: 0;';
+    pieceSel.parentNode.insertBefore(row, pieceSel);
+    row.appendChild(pieceSel);
+    pieceSel.style.flex = '1';
+    pieceSel.style.minWidth = '0';
+
+    const fBtn = document.createElement('button');
+    fBtn.type = 'button';
+    fBtn.className = 'btn';
+    fBtn.id = 'toggle-factor-btn';
+    fBtn.textContent = 'Factors: Off';
+    fBtn.style.cssText = 'padding: 6px 8px; font-size: 0.8rem; flex-shrink: 0; white-space: nowrap;';
+    fBtn.onclick = toggleFactorFilter;
+    row.appendChild(fBtn);
+  }
+
+  if (pieceGroup && !document.getElementById('factor-filter-group')) {
+    const fGroup = document.createElement('div');
+    fGroup.className = 'control-group hidden';
+    fGroup.id = 'factor-filter-group';
+    fGroup.style.gridColumn = '1 / -1';
+
+    const rowsHtml = PRIME_FACES_ORDERED.map(({ prime, name, rgb }) => {
+      const p2 = prime * prime;
+      return `
+        <div class="fac-row" data-prime="${prime}">
+          <div class="fac-label">
+            <span class="fac-dot" style="background: rgb(${rgb});"></span>
+            <span><strong>${prime}</strong> <small style="color:var(--muted)">(${name})</small></span>
+          </div>
+          <div class="seg-row fac-btns">
+            <button type="button" class="seg-btn active" data-rule="any" onclick="setFactorRule(${prime}, 'any')">Any</button>
+            <button type="button" class="seg-btn" data-rule="div_p" onclick="setFactorRule(${prime}, 'div_p')">÷${prime}</button>
+            <button type="button" class="seg-btn" data-rule="div_p2" onclick="setFactorRule(${prime}, 'div_p2')">÷${p2}</button>
+            <button type="button" class="seg-btn" data-rule="not_p2" onclick="setFactorRule(${prime}, 'not_p2')">÷${prime} ¬${p2}</button>
+            <button type="button" class="seg-btn" data-rule="no_p" onclick="setFactorRule(${prime}, 'no_p')">No ${prime}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    fGroup.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
+        <label style="margin:0;">Factor Filter (<span id="factor-match-count" style="color:var(--accent); text-transform:none;">48 stickers</span>)</label>
+        <button type="button" class="btn" style="padding:2px 8px; font-size:0.74rem;" onclick="resetFactorRules()">Clear All</button>
+      </div>
+      <div class="fac-grid">${rowsHtml}</div>
+    `;
+    pieceGroup.parentNode.insertBefore(fGroup, pieceGroup.nextSibling);
+  }
+
+  const sessionSel = document.getElementById('session-mode');
+  const sessionGroup = sessionSel ? sessionSel.closest('.control-group') : null;
+  if (sessionGroup && !document.getElementById('deck-basis-group')) {
+    const deckGroup = document.createElement('div');
+    deckGroup.className = 'control-group hidden';
+    deckGroup.id = 'deck-basis-group';
+    deckGroup.innerHTML = `
+      <label>Deck Tracks</label>
+      <select id="deck-basis" onchange="onSettingsChange()">
+        <option value="solved">Solved Positions</option>
+        <option value="actual">Actual Scrambled Stickers</option>
+      </select>
+    `;
+    sessionGroup.parentNode.insertBefore(deckGroup, sessionGroup.nextSibling);
+  }
+
+  const scrambleGroup = document.getElementById('scramble-answer-group');
+  if (scrambleGroup && !document.getElementById('pair-order-group')) {
+    const style = document.createElement('style');
+    style.textContent = `
+      button, .btn, .seg-btn, select, input { touch-action: manipulation; }
+      .seg-row { display: flex; gap: 3px; background: #18181b; padding: 3px; border-radius: 6px; border: 1px solid var(--border); min-width: 0; }
+      .seg-btn { flex: 1; background: transparent; color: var(--muted); border: none; border-radius: 4px; padding: 5px 5px; font-size: 0.76rem; font-weight: 600; cursor: pointer; transition: all 0.12s; white-space: nowrap; }
+      .seg-btn.active { background: #0284c7; color: #ffffff; }
+      .seg-btn:hover:not(.active):not(:disabled) { color: var(--text); background: #27272a; }
+      .seg-btn:disabled { opacity: 0.28; cursor: not-allowed; }
+      .fac-grid { display: flex; flex-direction: column; gap: 5px; background: #121215; padding: 7px; border-radius: 8px; border: 1px solid var(--border); }
+      .fac-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .fac-label { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; min-width: 82px; white-space: nowrap; }
+      .fac-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.4); flex-shrink: 0; }
+      .fac-btns { flex: 1; }
+    `;
+    document.head.appendChild(style);
+
+    const group = document.createElement('div');
+    group.className = 'control-group hidden';
+    group.id = 'pair-order-group';
+    group.style.gridColumn = '1 / -1';
+    group.innerHTML = `
+      <label>4-Answer Pair Sequence (<span id="pair-seq-preview" style="color: var(--accent); text-transform: none;"></span>)</label>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 6px;">
+        <div class="seg-row" id="seg-group-by">
+          <button type="button" class="seg-btn active" data-val="piece" onclick="setPairPref('group', 'piece')">Piece First</button>
+          <button type="button" class="seg-btn" data-val="state" onclick="setPairPref('group', 'state')">State First</button>
+        </div>
+        <div class="seg-row" id="seg-piece-order">
+          <button type="button" class="seg-btn active" data-val="corner_edge" onclick="setPairPref('order', 'corner_edge')">Corner → Edge</button>
+          <button type="button" class="seg-btn" data-val="edge_corner" onclick="setPairPref('order', 'edge_corner')">Edge → Corner</button>
+        </div>
+      </div>
+    `;
+    scrambleGroup.parentNode.insertBefore(group, scrambleGroup.nextSibling);
+  }
+
+  const group = document.getElementById('full-cube-mirror-group');
+  const canvasEl = document.getElementById('cubeCanvas');
+  if (!group || !mirrorSel || !canvasEl) return;
+
+  const existingBox = document.getElementById('mirror-sliders-box');
+  if (existingBox) existingBox.remove();
+
+  let btn = document.getElementById('toggle-mirror-sliders-btn');
+  if (!btn) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; gap: 6px; width: 100%; min-width: 0;';
+    mirrorSel.parentNode.insertBefore(row, mirrorSel);
+    row.appendChild(mirrorSel);
+
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn';
+    btn.id = 'toggle-mirror-sliders-btn';
+    btn.textContent = 'Sliders';
+    btn.onclick = toggleMirrorSliders;
+    row.appendChild(btn);
+  } else if (btn.parentElement) {
+    btn.parentElement.style.cssText = 'display: flex; gap: 6px; width: 100%; min-width: 0;';
+  }
+
+  mirrorSel.style.flex = '1';
+  mirrorSel.style.minWidth = '0';
+  mirrorSel.onchange = () => { saveSettings(); updateMirrorSlidersVisibility(); draw(); };
+  btn.style.cssText = 'padding: 6px 8px; font-size: 0.82rem; flex-shrink: 0; white-space: nowrap;';
+
+  const box = document.createElement('div');
+  box.id = 'mirror-sliders-box';
+  box.className = 'hidden';
+  box.style.cssText = 'width: 100%; max-width: 340px; margin: 4px 0 8px 0; display: flex; flex-direction: column; gap: 6px; background: var(--panel); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border);';
+  box.innerHTML = `
+    <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
+      <span>Mirror Size</span>
+      <span id="mirror-size-val">1.05x</span>
+    </div>
+    <input type="range" id="mirror-size-slider" min="0.6" max="2.2" step="0.05" value="1.05" oninput="onMirrorSliderChange()" />
+    <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted);">
+      <span>Mirror Distance</span>
+      <span id="mirror-dist-val">2.65</span>
+    </div>
+    <input type="range" id="mirror-dist-slider" min="1.6" max="4.5" step="0.05" value="2.65" oninput="onMirrorSliderChange()" />
+  `;
+  canvasEl.parentNode.insertBefore(box, canvasEl.nextSibling);
+}
+
+function toggleFactorFilter() {
+  factorFilterEnabled = !factorFilterEnabled;
+  if (factorFilterEnabled) {
+    const pieceSel = document.getElementById('piece-filter');
+    if (pieceSel && !getPoolForPieceAndRules(pieceSel.value, true, factorRules).valid) {
+      const fallback = ['both', 'edges', 'corners', 'pair'].find(v => getPoolForPieceAndRules(v, true, factorRules).valid);
+      if (fallback) pieceSel.value = fallback;
+    }
+  }
+  syncFactorFilterUI();
+  onSettingsChange();
+}
+
+function setFactorRule(prime, rule) {
+  const pieceFilter = document.getElementById('piece-filter').value;
+  const candidate = { ...factorRules, [prime]: rule };
+  if (!getPoolForPieceAndRules(pieceFilter, true, candidate).valid) return;
+  factorRules = candidate;
+  syncFactorFilterUI();
+  onSettingsChange();
+}
+
+function resetFactorRules() {
+  factorRules = { 2: 'any', 3: 'any', 5: 'any', 7: 'any', 11: 'any', 13: 'any' };
+  syncFactorFilterUI();
+  onSettingsChange();
+}
+
+function syncFactorFilterUI() {
+  const fBtn = document.getElementById('toggle-factor-btn');
+  const container = document.getElementById('factor-filter-group');
+  const pieceSel = document.getElementById('piece-filter');
+  const pieceFilter = pieceSel ? pieceSel.value : 'both';
+
+  if (fBtn) {
+    fBtn.textContent = factorFilterEnabled ? 'Factors: On' : 'Factors: Off';
+    fBtn.style.background = factorFilterEnabled ? '#0284c7' : '';
+    fBtn.style.color = factorFilterEnabled ? '#ffffff' : '';
+    fBtn.style.borderColor = factorFilterEnabled ? '#0284c7' : '';
+  }
+
+  if (pieceSel) {
+    [...pieceSel.options].forEach(opt => {
+      opt.disabled = factorFilterEnabled && !getPoolForPieceAndRules(opt.value, true, factorRules).valid;
+    });
+  }
+
+  if (!container) return;
+  container.classList.toggle('hidden', !factorFilterEnabled);
+
+  const poolInfo = getPoolForPieceAndRules(pieceFilter, factorFilterEnabled, factorRules);
+  const countEl = document.getElementById('factor-match-count');
+  if (countEl) countEl.textContent = poolInfo.countText;
+
+  container.querySelectorAll('.fac-row').forEach(row => {
+    const prime = parseInt(row.dataset.prime, 10);
+    const activeRule = factorRules[prime] || 'any';
+    row.querySelectorAll('.seg-btn').forEach(btn => {
+      const rule = btn.dataset.rule;
+      btn.classList.toggle('active', rule === activeRule);
+      if (rule === activeRule) {
+        btn.disabled = false;
+      } else {
+        const testRules = { ...factorRules, [prime]: rule };
+        btn.disabled = !getPoolForPieceAndRules(pieceFilter, true, testRules).valid;
+      }
+    });
+  });
+}
+
+function setPairPref(type, val, triggerTurn = true) {
+  if (type === 'group') pairGroupBy = val;
+  if (type === 'order') pairPieceOrder = val;
+  syncPairSegUI();
+  if (triggerTurn) onSettingsChange();
+}
+
+function syncPairSegUI() {
+  const grpRow = document.getElementById('seg-group-by');
+  const ordRow = document.getElementById('seg-piece-order');
+  if (grpRow) grpRow.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.val === pairGroupBy));
+  if (ordRow) ordRow.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.val === pairPieceOrder));
+  updatePairPreviewText();
+}
+
+function updatePairPreviewText() {
+  const preview = document.getElementById('pair-seq-preview');
+  if (!preview) return;
+  const scramTarget = document.getElementById('scramble-target').value;
+  const s1 = scramTarget === 'actual_solved' ? 'Actual' : 'Solved';
+  const s2 = scramTarget === 'actual_solved' ? 'Solved' : 'Actual';
+  const p1 = pairPieceOrder === 'corner_edge' ? 'Corner' : 'Edge';
+  const p2 = pairPieceOrder === 'corner_edge' ? 'Edge' : 'Corner';
+
+  preview.textContent = pairGroupBy === 'piece'
+    ? `${s1} ${p1} → ${s2} ${p1} → ${s1} ${p2} → ${s2} ${p2}`
+    : `${s1} ${p1} → ${s1} ${p2} → ${s2} ${p1} → ${s2} ${p2}`;
+}
+
+function saveSettings() {
+  try {
+    const data = { pairGroupBy, pairPieceOrder, factorFilterEnabled, factorRules };
+    for (const id of SETTING_IDS) {
+      const el = document.getElementById(id);
+      if (el) data[id] = el.value;
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch (e) {}
+}
+
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+
+    if (data.pairGroupBy) pairGroupBy = data.pairGroupBy;
+    if (data.pairPieceOrder) pairPieceOrder = data.pairPieceOrder;
+    if (typeof data.factorFilterEnabled === 'boolean') factorFilterEnabled = data.factorFilterEnabled;
+    if (data.factorRules) factorRules = { ...factorRules, ...data.factorRules };
+
+    for (const id of SETTING_IDS) {
+      if (id === 'front-prime') continue;
+      const el = document.getElementById(id);
+      if (el && data[id] !== undefined) el.value = data[id];
+    }
+    const pieceSel = document.getElementById('piece-filter');
+    if (pieceSel && !getPoolForPieceAndRules(pieceSel.value, factorFilterEnabled, factorRules).valid) {
+      factorFilterEnabled = false;
+    }
+
+    syncAdjacentFrontOptions(false);
+    if (data['front-prime'] !== undefined) {
+      const frontEl = document.getElementById('front-prime');
+      if (frontEl && [...frontEl.options].some(o => o.value === String(data['front-prime']))) {
+        frontEl.value = data['front-prime'];
+      }
+    }
+    syncPairSegUI();
+    syncFactorFilterUI();
+  } catch (e) {}
+}
+
+function resetSavedSettings() {
+  try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+  location.reload();
+}
