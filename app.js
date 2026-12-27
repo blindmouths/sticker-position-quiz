@@ -8,7 +8,7 @@ function focusInputIfDesktop(selectText = false) {
   if (selectText) input.select();
 }
 
-// Factor Filter State: prime -> 'any' | 'div_p' | 'div_p2' | 'not_p2' | 'no_p'
+// Factor Filter State
 const PRIME_FACES_ORDERED = [
   { prime: 2,  name: 'White',  rgb: '255, 255, 255' },
   { prime: 3,  name: 'Red',    rgb: '185, 0, 0' },
@@ -17,6 +17,7 @@ const PRIME_FACES_ORDERED = [
   { prime: 11, name: 'Orange', rgb: '255, 89, 0' },
   { prime: 13, name: 'Yellow', rgb: '255, 213, 0' }
 ];
+let factorFilterEnabled = false;
 let factorRules = { 2: 'any', 3: 'any', 5: 'any', 7: 'any', 11: 'any', 13: 'any' };
 
 function stickerMatchesRules(num, rules) {
@@ -34,11 +35,30 @@ function stickerMatchesRules(num, rules) {
   return true;
 }
 
-function getMatchingStickersForRules(rules) {
-  return STICKERS
+function getPoolForPieceAndRules(pieceFilter, useFactors, rules) {
+  const edges = STICKERS
     .map((s, idx) => ({ s, idx }))
-    .filter(item => item.s.type !== 'center' && stickerMatchesRules(item.s.number, rules))
+    .filter(item => item.s.type === 'edge' && (!useFactors || stickerMatchesRules(item.s.number, rules)))
     .map(item => item.idx);
+
+  const corners = STICKERS
+    .map((s, idx) => ({ s, idx }))
+    .filter(item => item.s.type === 'corner' && (!useFactors || stickerMatchesRules(item.s.number, rules)))
+    .map(item => item.idx);
+
+  if (pieceFilter === 'edges') return { items: edges, valid: edges.length > 0, countText: `${edges.length} edge${edges.length === 1 ? '' : 's'}` };
+  if (pieceFilter === 'corners') return { items: corners, valid: corners.length > 0, countText: `${corners.length} corner${corners.length === 1 ? '' : 's'}` };
+  if (pieceFilter === 'pair') {
+    const pairCount = Math.min(corners.length, edges.length);
+    return {
+      corners,
+      edges,
+      valid: pairCount > 0,
+      countText: `${pairCount} pair${pairCount === 1 ? '' : 's'} (${corners.length}C, ${edges.length}E)`
+    };
+  }
+  const both = [...edges, ...corners];
+  return { items: both, valid: both.length > 0, countText: `${both.length} sticker${both.length === 1 ? '' : 's'}` };
 }
 
 // 1. Dynamic UI Setup
@@ -49,22 +69,33 @@ function ensureDynamicUI() {
     if (mirrorOpt) mirrorOpt.textContent = 'Mirrors';
   }
 
-  // Add "Corner + Edge Pair (24)" and "Custom Prime Factors..." to Sticker Set dropdown
+  // Keep Sticker Set focused on Piece Type (Edges, Corners, Both, Corner + Edge Pair)
   const pieceSel = document.getElementById('piece-filter');
   const pieceGroup = pieceSel ? pieceSel.closest('.control-group') : null;
-  if (pieceSel) {
-    if (![...pieceSel.options].some(o => o.value === 'pair')) {
-      const opt = document.createElement('option');
-      opt.value = 'pair';
-      opt.textContent = 'Corner + Edge Pair (24)';
-      pieceSel.appendChild(opt);
-    }
-    if (![...pieceSel.options].some(o => o.value === 'factors')) {
-      const opt = document.createElement('option');
-      opt.value = 'factors';
-      opt.textContent = 'Custom Prime Factors...';
-      pieceSel.appendChild(opt);
-    }
+  if (pieceSel && ![...pieceSel.options].some(o => o.value === 'pair')) {
+    const opt = document.createElement('option');
+    opt.value = 'pair';
+    opt.textContent = 'Corner + Edge Pair (24)';
+    pieceSel.appendChild(opt);
+  }
+
+  // Add independent "Prime Factor Filter" toggle button right beside Sticker Set
+  if (pieceGroup && !document.getElementById('toggle-factor-btn')) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; gap: 6px; width: 100%; min-width: 0;';
+    pieceSel.parentNode.insertBefore(row, pieceSel);
+    row.appendChild(pieceSel);
+    pieceSel.style.flex = '1';
+    pieceSel.style.minWidth = '0';
+
+    const fBtn = document.createElement('button');
+    fBtn.type = 'button';
+    fBtn.className = 'btn';
+    fBtn.id = 'toggle-factor-btn';
+    fBtn.textContent = 'Factors: Off';
+    fBtn.style.cssText = 'padding: 6px 8px; font-size: 0.8rem; flex-shrink: 0; white-space: nowrap;';
+    fBtn.onclick = toggleFactorFilter;
+    row.appendChild(fBtn);
   }
 
   // Add Compact Prime Factor Matrix right below Sticker Set
@@ -213,9 +244,24 @@ function ensureDynamicUI() {
   canvasEl.parentNode.insertBefore(box, canvasEl.nextSibling);
 }
 
+function toggleFactorFilter() {
+  factorFilterEnabled = !factorFilterEnabled;
+  if (factorFilterEnabled) {
+    // Ensure current pieceFilter is valid under current factorRules
+    const pieceSel = document.getElementById('piece-filter');
+    if (pieceSel && !getPoolForPieceAndRules(pieceSel.value, true, factorRules).valid) {
+      const fallback = ['both', 'edges', 'corners', 'pair'].find(v => getPoolForPieceAndRules(v, true, factorRules).valid);
+      if (fallback) pieceSel.value = fallback;
+    }
+  }
+  syncFactorFilterUI();
+  onSettingsChange();
+}
+
 function setFactorRule(prime, rule) {
+  const pieceFilter = document.getElementById('piece-filter').value;
   const candidate = { ...factorRules, [prime]: rule };
-  if (getMatchingStickersForRules(candidate).length === 0) return;
+  if (!getPoolForPieceAndRules(pieceFilter, true, candidate).valid) return;
   factorRules = candidate;
   syncFactorFilterUI();
   onSettingsChange();
@@ -228,14 +274,30 @@ function resetFactorRules() {
 }
 
 function syncFactorFilterUI() {
+  const fBtn = document.getElementById('toggle-factor-btn');
   const container = document.getElementById('factor-filter-group');
-  if (!container) return;
+  const pieceSel = document.getElementById('piece-filter');
+  const pieceFilter = pieceSel ? pieceSel.value : 'both';
 
-  const matches = getMatchingStickersForRules(factorRules);
-  const countEl = document.getElementById('factor-match-count');
-  if (countEl) {
-    countEl.textContent = `${matches.length} sticker${matches.length === 1 ? '' : 's'}`;
+  if (fBtn) {
+    fBtn.textContent = factorFilterEnabled ? 'Factors: On' : 'Factors: Off';
+    fBtn.style.background = factorFilterEnabled ? '#0284c7' : '';
+    fBtn.style.color = factorFilterEnabled ? '#ffffff' : '';
+    fBtn.style.borderColor = factorFilterEnabled ? '#0284c7' : '';
   }
+
+  if (pieceSel) {
+    [...pieceSel.options].forEach(opt => {
+      opt.disabled = factorFilterEnabled && !getPoolForPieceAndRules(opt.value, true, factorRules).valid;
+    });
+  }
+
+  if (!container) return;
+  container.classList.toggle('hidden', !factorFilterEnabled);
+
+  const poolInfo = getPoolForPieceAndRules(pieceFilter, factorFilterEnabled, factorRules);
+  const countEl = document.getElementById('factor-match-count');
+  if (countEl) countEl.textContent = poolInfo.countText;
 
   container.querySelectorAll('.fac-row').forEach(row => {
     const prime = parseInt(row.dataset.prime, 10);
@@ -247,7 +309,7 @@ function syncFactorFilterUI() {
         btn.disabled = false;
       } else {
         const testRules = { ...factorRules, [prime]: rule };
-        btn.disabled = getMatchingStickersForRules(testRules).length === 0;
+        btn.disabled = !getPoolForPieceAndRules(pieceFilter, true, testRules).valid;
       }
     });
   });
@@ -304,7 +366,7 @@ function updatePairPreviewText() {
 
 function saveSettings() {
   try {
-    const data = { pairGroupBy, pairPieceOrder, factorRules };
+    const data = { pairGroupBy, pairPieceOrder, factorFilterEnabled, factorRules };
     for (const id of SETTING_IDS) {
       const el = document.getElementById(id);
       if (el) data[id] = el.value;
@@ -321,15 +383,19 @@ function loadSettings() {
 
     if (data.pairGroupBy) pairGroupBy = data.pairGroupBy;
     if (data.pairPieceOrder) pairPieceOrder = data.pairPieceOrder;
-    if (data.factorRules && getMatchingStickersForRules(data.factorRules).length > 0) {
-      factorRules = { ...factorRules, ...data.factorRules };
-    }
+    if (typeof data.factorFilterEnabled === 'boolean') factorFilterEnabled = data.factorFilterEnabled;
+    if (data.factorRules) factorRules = { ...factorRules, ...data.factorRules };
 
     for (const id of SETTING_IDS) {
       if (id === 'front-prime') continue;
       const el = document.getElementById(id);
       if (el && data[id] !== undefined) el.value = data[id];
     }
+    const pieceSel = document.getElementById('piece-filter');
+    if (pieceSel && !getPoolForPieceAndRules(pieceSel.value, factorFilterEnabled, factorRules).valid) {
+      factorFilterEnabled = false;
+    }
+
     syncAdjacentFrontOptions(false);
     if (data['front-prime'] !== undefined) {
       const frontEl = document.getElementById('front-prime');
@@ -475,11 +541,7 @@ function onSettingsChange() {
   updateMirrorSlidersVisibility();
   document.getElementById('scramble-answer-group').classList.toggle('hidden', display !== 'full_scrambled');
 
-  const factorGroup = document.getElementById('factor-filter-group');
-  if (factorGroup) {
-    factorGroup.classList.toggle('hidden', pieceFilter !== 'factors');
-    if (pieceFilter === 'factors') syncFactorFilterUI();
-  }
+  syncFactorFilterUI();
 
   const deckBasisGroup = document.getElementById('deck-basis-group');
   if (deckBasisGroup) deckBasisGroup.classList.toggle('hidden', !showDeckBasis);
@@ -518,29 +580,18 @@ function onInputModeChange() {
   focusInputIfDesktop();
 }
 
-function getStickerIndicesByType(type) {
-  return STICKERS
-    .map((s, idx) => ({ s, idx }))
-    .filter(item => item.s.type === type)
-    .map(item => item.idx);
-}
-
-function getActiveStickerPool() {
-  const filter = document.getElementById('piece-filter').value;
-  if (filter === 'factors') return getMatchingStickersForRules(factorRules);
-  if (filter === 'edges') return getStickerIndicesByType('edge');
-  if (filter === 'corners') return getStickerIndicesByType('corner');
-  return [...getStickerIndicesByType('edge'), ...getStickerIndicesByType('corner')];
-}
-
 function buildDeck() {
   const filter = document.getElementById('piece-filter').value;
+  const poolInfo = getPoolForPieceAndRules(filter, factorFilterEnabled, factorRules);
+
   if (filter === 'pair') {
-    const corners = shuffleArray(getStickerIndicesByType('corner'));
-    const edges = shuffleArray(getStickerIndicesByType('edge'));
-    deckQueue = corners.map((cIdx, i) => [cIdx, edges[i]]);
+    const corners = shuffleArray(poolInfo.corners);
+    const edges = shuffleArray(poolInfo.edges);
+    const len = Math.min(corners.length, edges.length);
+    deckQueue = [];
+    for (let i = 0; i < len; i++) deckQueue.push([corners[i], edges[i]]);
   } else {
-    deckQueue = shuffleArray(getActiveStickerPool()).map(idx => [idx]);
+    deckQueue = shuffleArray(poolInfo.items).map(idx => [idx]);
   }
   deckTotal = deckQueue.length;
 }
@@ -706,16 +757,16 @@ function startTurn() {
     } else {
       targetSlotIndices = deckItem;
     }
-  } else if (pieceFilter === 'pair') {
-    const corners = getStickerIndicesByType('corner');
-    const edges = getStickerIndicesByType('edge');
-    targetSlotIndices = [
-      corners[Math.floor(Math.random() * corners.length)],
-      edges[Math.floor(Math.random() * edges.length)]
-    ];
   } else {
-    const pool = getActiveStickerPool();
-    targetSlotIndices = [pool[Math.floor(Math.random() * pool.length)]];
+    const poolInfo = getPoolForPieceAndRules(pieceFilter, factorFilterEnabled, factorRules);
+    if (pieceFilter === 'pair') {
+      targetSlotIndices = [
+        poolInfo.corners[Math.floor(Math.random() * poolInfo.corners.length)],
+        poolInfo.edges[Math.floor(Math.random() * poolInfo.edges.length)]
+      ];
+    } else {
+      targetSlotIndices = [poolInfo.items[Math.floor(Math.random() * poolInfo.items.length)]];
+    }
   }
   updateStatusBar();
 
