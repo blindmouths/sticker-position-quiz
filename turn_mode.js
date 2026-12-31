@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Whisper Tiny + Dual Single/Sequence Personal Trainer, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Whisper Tiny + Personal Dual Trainer, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -17,8 +17,6 @@ const ALL_VOICE_LABELS = [
   'Ti', 'Ri', 'Bi', 'Gi', 'Ji', 'Li',
   'Go'
 ];
-
-const TURN_SYLLABLES_ONLY = ALL_VOICE_LABELS.filter(x => x !== 'Go');
 
 function isTurningMode() {
   const el = document.getElementById('quiz-mode');
@@ -83,151 +81,105 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
-// Personal Learned Whisper Calibration Store (Phrase Map + Word Map + 384-D Encoder Embeddings)
+// Personal Whisper Calibration Store (Phrase Mappings + 384-D Encoder Embeddings)
 // ============================================================================
-const WHISPER_CAL_KEY = 'rubiks_whisper_personal_cal_v1';
-
-let whisperCalData = {
-  phraseMap: {},      // normalizedTranscript -> ['Ji', 'Ga', 'Ja']
-  wordCounts: {},     // normalizedWord -> { 'Ga': 3, ... }
-  singleEmbeddings: {}, // 'Ta' -> [ FloatArray384, ... ]
-  seqDrillsCompleted: 0
+const WHISPER_PROFILE_KEY = 'rubiks_whisper_personal_profile_v1';
+let whisperProfile = {
+  phraseMap: {},        // normalized transcript -> ['Ji', 'Ga', 'Ja']
+  wordMap: {},          // normalized single word -> 'Ga'
+  singleEmbeddings: {}  // 'Ta' -> [ [384 floats], ... ]
 };
 
-function loadWhisperCalibration() {
+function normalizeWhisperKey(str) {
+  return (str || '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function loadWhisperPersonalProfile() {
   try {
-    const raw = localStorage.getItem(WHISPER_CAL_KEY);
+    const raw = localStorage.getItem(WHISPER_PROFILE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        whisperCalData = {
-          phraseMap: parsed.phraseMap || {},
-          wordCounts: parsed.wordCounts || {},
-          singleEmbeddings: parsed.singleEmbeddings || {},
-          seqDrillsCompleted: parsed.seqDrillsCompleted || 0
-        };
-      }
+      whisperProfile = {
+        phraseMap: parsed.phraseMap || {},
+        wordMap: parsed.wordMap || {},
+        singleEmbeddings: parsed.singleEmbeddings || {}
+      };
     }
-  } catch (e) {}
+  } catch (e) {
+    whisperProfile = { phraseMap: {}, wordMap: {}, singleEmbeddings: {} };
+  }
 }
 
-function saveWhisperCalibration() {
+function saveWhisperPersonalProfile() {
   try {
-    localStorage.setItem(WHISPER_CAL_KEY, JSON.stringify(whisperCalData));
+    localStorage.setItem(WHISPER_PROFILE_KEY, JSON.stringify(whisperProfile));
   } catch (e) {}
 }
 
-function clearWhisperCalibration() {
-  whisperCalData = { phraseMap: {}, wordCounts: {}, singleEmbeddings: {}, seqDrillsCompleted: 0 };
-  try { localStorage.removeItem(WHISPER_CAL_KEY); } catch (e) {}
+function resetWhisperPersonalProfile() {
+  whisperProfile = { phraseMap: {}, wordMap: {}, singleEmbeddings: {} };
+  saveWhisperPersonalProfile();
 }
 
-function normalizeTranscriptText(raw) {
-  if (!raw) return '';
-  return raw
-    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
-    .toLowerCase()
-    .replace(/[^a-z\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+function teachWhisperPhraseMapping(rawTranscript, targetSyllables) {
+  const norm = normalizeWhisperKey(rawTranscript);
+  if (!norm || !Array.isArray(targetSyllables) || targetSyllables.length === 0) return;
 
-function recordPersonalCalibration(rawTranscript, targetLabels, embedding384 = null) {
-  const norm = normalizeTranscriptText(rawTranscript);
-  if (norm && Array.isArray(targetLabels) && targetLabels.length > 0) {
-    whisperCalData.phraseMap[norm] = [...targetLabels];
+  whisperProfile.phraseMap[norm] = [...targetSyllables];
 
-    const words = norm.split(' ').filter(Boolean);
-    if (words.length === targetLabels.length) {
-      for (let i = 0; i < words.length; i++) {
-        const w = words[i];
-        const lbl = targetLabels[i];
-        if (!whisperCalData.wordCounts[w]) whisperCalData.wordCounts[w] = {};
-        whisperCalData.wordCounts[w][lbl] = (whisperCalData.wordCounts[w][lbl] || 0) + 1;
-      }
-    } else if (targetLabels.length === 1 && words.length <= 2) {
-      // Single syllable spoken as 1-2 short words (e.g., "thank you" -> Ta)
-      const lbl = targetLabels[0];
-      whisperCalData.phraseMap[norm] = [lbl];
-      if (words.length === 1) {
-        const w = words[0];
-        if (!whisperCalData.wordCounts[w]) whisperCalData.wordCounts[w] = {};
-        whisperCalData.wordCounts[w][lbl] = (whisperCalData.wordCounts[w][lbl] || 0) + 1;
-      }
+  // If word count matches syllable count, also learn 1-to-1 word-to-syllable mappings
+  const words = norm.split(' ').filter(Boolean);
+  if (words.length === targetSyllables.length) {
+    for (let i = 0; i < words.length; i++) {
+      whisperProfile.wordMap[words[i]] = targetSyllables[i];
     }
   }
-
-  if (embedding384 && Array.isArray(targetLabels) && targetLabels.length === 1) {
-    const lbl = targetLabels[0];
-    if (!whisperCalData.singleEmbeddings[lbl]) whisperCalData.singleEmbeddings[lbl] = [];
-    whisperCalData.singleEmbeddings[lbl].push(embedding384);
-    if (whisperCalData.singleEmbeddings[lbl].length > 8) {
-      whisperCalData.singleEmbeddings[lbl].shift();
-    }
-  }
-
-  saveWhisperCalibration();
+  saveWhisperPersonalProfile();
 }
 
-function getBestLearnedWordLabel(word) {
-  const counts = whisperCalData.wordCounts[word];
-  if (!counts) return null;
-  let bestLbl = null;
-  let bestCnt = 0;
-  for (const [lbl, cnt] of Object.entries(counts)) {
-    if (cnt > bestCnt) {
-      bestCnt = cnt;
-      bestLbl = lbl;
-    }
-  }
-  return bestCnt >= 1 ? bestLbl : null;
-}
-
-function matchSingleEncoderEmbedding(emb) {
-  if (!emb) return null;
+function matchWhisperSingleEmbedding(embedding) {
+  if (!embedding || !Array.isArray(embedding)) return null;
   let bestLabel = null;
-  let bestSim = -Infinity;
+  let bestScore = -Infinity;
 
-  for (const [lbl, list] of Object.entries(whisperCalData.singleEmbeddings)) {
+  for (const [lbl, list] of Object.entries(whisperProfile.singleEmbeddings)) {
     if (!Array.isArray(list) || list.length === 0) continue;
+    let sumSim = 0;
     let maxSim = -Infinity;
     for (const ref of list) {
-      if (!ref || ref.length !== emb.length) continue;
+      if (!Array.isArray(ref) || ref.length !== embedding.length) continue;
       let dot = 0;
-      for (let i = 0; i < emb.length; i++) dot += emb[i] * ref[i];
+      for (let i = 0; i < embedding.length; i++) dot += embedding[i] * ref[i];
+      sumSim += dot;
       if (dot > maxSim) maxSim = dot;
     }
-    if (maxSim > bestSim) {
-      bestSim = maxSim;
+    const avgSim = sumSim / list.length;
+    const score = 0.65 * maxSim + 0.35 * avgSim;
+    if (score > bestScore) {
+      bestScore = score;
       bestLabel = lbl;
     }
   }
-  return bestLabel && bestSim >= 0.72 ? { label: bestLabel, similarity: bestSim } : null;
+  return bestScore > 0.72 ? { label: bestLabel, score: bestScore } : null;
 }
 
 // ============================================================================
-// Hybrid Personal + Phonetic CV Decoder for Whisper Transcripts
+// Phonetic CV Syllable Parser + Personal Calibration Resolver
 // ============================================================================
-function parseWhisperSyllableOutput(transcript, singleEmbedding = null) {
-  const norm = normalizeTranscriptText(transcript);
+function parseWhisperSyllableOutput(transcript) {
+  if (!transcript) return [];
+  const noTags = transcript.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ');
+  const words = noTags.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
   const parsed = [];
 
-  function pushLabel(lbl) {
-    if (lbl === 'Go') {
+  function pushSyllable(syl) {
+    if (syl === 'Go') {
       parsed.push({ command: 'go', label: 'Go' });
       return;
     }
-    const moves = parseMoveNotationString(lbl);
-    if (moves.length > 0) parsed.push({ move: moves[0], label: lbl });
+    const moves = parseMoveNotationString(syl);
+    if (moves.length > 0) parsed.push({ move: moves[0], label: syl });
   }
-
-  // 1. Exact learned phrase/sequence match from user's personal calibration
-  if (norm && whisperCalData.phraseMap[norm]) {
-    for (const lbl of whisperCalData.phraseMap[norm]) pushLabel(lbl);
-    if (parsed.length > 0) return { actions: parsed, source: 'learned-phrase' };
-  }
-
-  const words = norm ? norm.split(' ').filter(Boolean) : [];
 
   function mapConsonant(onset) {
     if (/^(th|t|d)/.test(onset)) return 'T';
@@ -247,62 +199,44 @@ function parseWhisperSyllableOutput(transcript, singleEmbedding = null) {
     return 'a';
   }
 
-  const builtinOverrides = {
+  const defaultOverrides = {
     the: ['Ta'], a: ['Ta'], uh: ['Ta'], ah: ['Ta'], ta: ['Ta'], tah: ['Ta'], tuh: ['Ta'],
-    to: ['Tu'], too: ['Tu'], two: ['Tu'], tu: ['Tu'], through: ['Tu'], true: ['Tu'],
+    to: ['Tu'], too: ['Tu'], two: ['Tu'], tu: ['Tu'],
     tea: ['Ti'], tee: ['Ti'], t: ['Ti'], ti: ['Ti'],
-    are: ['Ra'], our: ['Ra'], raw: ['Ra'], ra: ['Ra'], rah: ['Ra'], ruh: ['Ra'], run: ['Ra'],
-    rue: ['Ru'], ru: ['Ru'], roo: ['Ru'], room: ['Ru'], rude: ['Ru'],
-    re: ['Ri'], ri: ['Ri'], ree: ['Ri'], read: ['Ri'], reed: ['Ri'], real: ['Ri'],
-    bar: ['Ba'], bah: ['Ba'], ba: ['Ba'], buh: ['Ba'], but: ['Ba'], bug: ['Ba'], bus: ['Ba'],
-    boo: ['Bu'], bu: ['Bu'], boom: ['Bu'], boot: ['Bu'], blue: ['Bu'],
-    be: ['Bi'], bee: ['Bi'], b: ['Bi'], bi: ['Bi'], beat: ['Bi'],
-    got: ['Ga'], ga: ['Ga'], gah: ['Ga'], guh: ['Ga'], good: ['Ga'], gum: ['Ga'], gun: ['Ga'], guy: ['Ga'],
-    goo: ['Gu'], gu: ['Gu'], goop: ['Gu'],
-    ghee: ['Gi'], gi: ['Gi'], gui: ['Gi'], gear: ['Gi'], give: ['Gi'], key: ['Gi'], ki: ['Gi'],
+    are: ['Ra'], our: ['Ra'], raw: ['Ra'], ra: ['Ra'], rah: ['Ra'], ruh: ['Ra'],
+    rue: ['Ru'], ru: ['Ru'], roo: ['Ru'],
+    re: ['Ri'], ri: ['Ri'], ree: ['Ri'],
+    bar: ['Ba'], bah: ['Ba'], ba: ['Ba'], buh: ['Ba'],
+    boo: ['Bu'], bu: ['Bu'],
+    be: ['Bi'], bee: ['Bi'], b: ['Bi'], bi: ['Bi'],
+    got: ['Ga'], ga: ['Ga'], gah: ['Ga'], guh: ['Ga'], good: ['Ga'],
+    goo: ['Gu'], gu: ['Gu'],
+    ghee: ['Gi'], gi: ['Gi'], gui: ['Gi'], gear: ['Gi'], key: ['Gi'], ki: ['Gi'],
     ja: ['Ja'], jah: ['Ja'], juh: ['Ja'], job: ['Ja'], jar: ['Ja'], jaw: ['Ja'],
-    jeff: ['Ja'], just: ['Ja'], judge: ['Ja'], jug: ['Ja'], jump: ['Ja'],
-    jew: ['Ju'], ju: ['Ju'], joo: ['Ju'], june: ['Ju'], juice: ['Ju'], you: ['Ju'],
-    jee: ['Ji'], ji: ['Ji'], g: ['Ji'], gee: ['Ji'], jeep: ['Ji'], jean: ['Ji'],
-    la: ['La'], lah: ['La'], luh: ['La'], law: ['La'], lot: ['La'], love: ['La'], luck: ['La'],
-    lou: ['Lu'], lu: ['Lu'], loo: ['Lu'], lieu: ['Lu'], loop: ['Lu'], luke: ['Lu'],
-    lee: ['Li'], li: ['Li'], lea: ['Li'], lead: ['Li'], leave: ['Li'],
-    go: ['Go'],
-    taboo: ['Ta', 'Bu'], tarry: ['Ta', 'Ri'], terry: ['Ta', 'Ri'], tully: ['Ta', 'Li'],
-    ruby: ['Ru', 'Bi'], riley: ['Ri', 'Li'],
-    bally: ['Ba', 'Li'], billy: ['Bi', 'Li'], bully: ['Bu', 'Li'],
-    jolly: ['Ja', 'Li'], julie: ['Ju', 'Li'], gally: ['Ga', 'Li'], gully: ['Ga', 'Li'],
-    jiga: ['Ji', 'Ga'], giga: ['Gi', 'Ga'], riga: ['Ri', 'Ga'], ragi: ['Ra', 'Gi']
+    jew: ['Ju'], ju: ['Ju'], joo: ['Ju'], you: ['Ju'],
+    jee: ['Ji'], ji: ['Ji'], g: ['Ji'], gee: ['Ji'],
+    la: ['La'], lah: ['La'], luh: ['La'], law: ['La'],
+    lou: ['Lu'], lu: ['Lu'], loo: ['Lu'],
+    lee: ['Li'], li: ['Li'], lea: ['Li'],
+    go: ['Go']
   };
 
-  // For single-syllable utterance, check Whisper 384-D encoder embedding if user has trained single samples
-  if (words.length <= 1 && singleEmbedding) {
-    const embMatch = matchSingleEncoderEmbedding(singleEmbedding);
-    if (embMatch && embMatch.similarity >= 0.80) {
-      pushLabel(embMatch.label);
-      if (parsed.length > 0) return { actions: parsed, source: 'encoder-384d' };
-    }
-  }
-
   for (const w of words) {
-    // 2. User-learned word override takes priority over built-in dictionary
-    const learnedLbl = getBestLearnedWordLabel(w);
-    if (learnedLbl) {
-      pushLabel(learnedLbl);
+    if (whisperProfile.wordMap && whisperProfile.wordMap[w]) {
+      pushSyllable(whisperProfile.wordMap[w]);
       continue;
     }
 
     if (w === 'go' || w === 'apply' || w === 'execute') {
-      pushLabel('Go');
+      parsed.push({ command: 'go', label: 'Go' });
       continue;
     }
 
-    if (builtinOverrides[w]) {
-      for (const syl of builtinOverrides[w]) pushLabel(syl);
+    if (defaultOverrides[w]) {
+      for (const syl of defaultOverrides[w]) pushSyllable(syl);
       continue;
     }
 
-    // 3. Phonetic CV chunker for multi-syllable words (e.g. "ragiriga")
     const chunkRegex = /(th|wr|gh|ch|[trbgjldkc])([aeiouy]+)/g;
     const chunks = [];
     let match;
@@ -323,24 +257,47 @@ function parseWhisperSyllableOutput(transcript, singleEmbedding = null) {
         }
         const isLast = cIdx === chunks.length - 1;
         const vow = mapVowel(ch.vowels, isLast);
-        pushLabel(cons + vow);
+        pushSyllable(cons + vow);
       }
     }
   }
+  return parsed;
+}
 
-  if (parsed.length === 0 && singleEmbedding) {
-    const embMatch = matchSingleEncoderEmbedding(singleEmbedding);
+function resolveUtteranceWithPersonalWhisper(rawTranscript, embedding) {
+  const norm = normalizeWhisperKey(rawTranscript);
+
+  // 1. Exact learned phrase match from Sequence Drills or Quick-Fix corrections
+  if (norm && whisperProfile.phraseMap && whisperProfile.phraseMap[norm]) {
+    const syls = whisperProfile.phraseMap[norm];
+    const actions = [];
+    for (const s of syls) {
+      if (s === 'Go') actions.push({ command: 'go', label: 'Go' });
+      else {
+        const m = parseMoveNotationString(s);
+        if (m.length > 0) actions.push({ move: m[0], label: s });
+      }
+    }
+    if (actions.length > 0) return actions;
+  }
+
+  // 2. If single short word or ambiguous transcript, check trained 384-D Whisper encoder embeddings
+  const words = norm ? norm.split(' ').filter(Boolean) : [];
+  if (words.length <= 1 && embedding) {
+    const embMatch = matchWhisperSingleEmbedding(embedding);
     if (embMatch) {
-      pushLabel(embMatch.label);
-      if (parsed.length > 0) return { actions: parsed, source: 'encoder-384d' };
+      if (embMatch.label === 'Go') return [{ command: 'go', label: 'Go' }];
+      const m = parseMoveNotationString(embMatch.label);
+      if (m.length > 0) return [{ move: m[0], label: embMatch.label }];
     }
   }
 
-  return { actions: parsed, source: 'phonetic' };
+  // 3. Multi-word / phonetic CV parser with learned word overrides
+  return parseWhisperSyllableOutput(rawTranscript);
 }
 
 // ============================================================================
-// Unconstrained Local Whisper Tiny + 384-D Encoder Feature Extractor
+// Unconstrained Whisper Tiny Loader + 384-D Encoder Embedding Extractor
 // ============================================================================
 const TRANSFORMERS_ESM_URL = [
   'https:', '//', 'cdn.', 'jsdelivr', '.net', '/npm/@huggingface/transformers@3.4.0/dist/transformers.min.js'
@@ -348,19 +305,18 @@ const TRANSFORMERS_ESM_URL = [
 
 const WHISPER_MODEL_ID = 'Xenova/whisper-tiny.en';
 
-let whisperBundle = null;
+let whisperPipeline = null;
 let whisperLoadPromise = null;
 
 async function ensureWhisperTinyReady() {
-  loadWhisperCalibration();
-  if (whisperBundle) return whisperBundle;
+  if (whisperPipeline) return whisperPipeline;
   if (whisperLoadPromise) return whisperLoadPromise;
 
   whisperLoadPromise = (async () => {
     const fb = document.getElementById('tm-feedback');
     if (fb) {
       fb.style.color = 'var(--muted)';
-      fb.textContent = 'Downloading Whisper Tiny (~40MB, cached after first load)...';
+      fb.textContent = 'Loading Whisper Tiny (~40MB, cached after first download)...';
     }
 
     const transformers = await import(TRANSFORMERS_ESM_URL);
@@ -369,10 +325,10 @@ async function ensureWhisperTinyReady() {
       transformers.env.useBrowserCache = true;
     }
 
-    const [processor, tokenizer, model] = await Promise.all([
-      transformers.AutoProcessor.from_pretrained(WHISPER_MODEL_ID),
-      transformers.AutoTokenizer.from_pretrained(WHISPER_MODEL_ID),
-      transformers.WhisperForConditionalGeneration.from_pretrained(WHISPER_MODEL_ID, {
+    whisperPipeline = await transformers.pipeline(
+      'automatic-speech-recognition',
+      WHISPER_MODEL_ID,
+      {
         dtype: 'q8',
         device: 'wasm',
         progress_callback: (info) => {
@@ -382,16 +338,14 @@ async function ensureWhisperTinyReady() {
             fb.textContent = `Downloading Whisper Tiny: ${Math.round(info.progress)}%...`;
           }
         }
-      })
-    ]);
-
-    whisperBundle = { processor, tokenizer, model };
+      }
+    );
 
     if (fb) {
       fb.style.color = 'var(--good)';
-      fb.textContent = 'Whisper Tiny ready! Tap Mic to speak or Train to personalize.';
+      fb.textContent = 'Whisper Tiny ready! Tap Mic or Train to calibrate.';
     }
-    return whisperBundle;
+    return whisperPipeline;
   })();
 
   try {
@@ -409,48 +363,46 @@ async function ensureWhisperTinyReady() {
   }
 }
 
-async function runWhisperWithEncoderEmbedding(audio16k, extractEmbedding = false) {
-  const { processor, tokenizer, model } = await ensureWhisperTinyReady();
-  const inputs = await processor(audio16k);
+async function transcribeAndEmbedWithWhisper(audio16k) {
+  const pipe = await ensureWhisperTinyReady();
+  const out = await pipe(audio16k, {
+    chunk_length_s: 10,
+    stride_length_s: 2,
+    return_timestamps: false
+  });
+  const text = (out && out.text) ? out.text.trim() : '';
 
-  let embedding384 = null;
-  if (extractEmbedding && model.model && model.model.encoder) {
-    try {
-      const encOut = await model.model.encoder(inputs);
-      const hidden = encOut.last_hidden_state; // [1, 1500, 384]
+  // Extract normalized 384-D pooled encoder embedding over active speech frames
+  let embedding = null;
+  try {
+    if (pipe.processor && pipe.model && typeof pipe.model.encode === 'function') {
+      const inputs = await pipe.processor(audio16k);
+      const encOut = await pipe.model.encode(inputs.input_features);
+      const hidden = encOut.last_hidden_state || encOut;
       if (hidden && hidden.data && hidden.dims && hidden.dims.length === 3) {
         const frames = hidden.dims[1];
         const dim = hidden.dims[2];
-        // Active speech occupies the leading encoder frames (50 frames = 1.0s)
-        const activeFrames = Math.min(frames, Math.max(12, Math.ceil((audio16k.length / 16000) * 50)));
-        const vec = new Float32Array(dim);
+        const activeFrames = Math.min(frames, Math.max(8, Math.ceil((audio16k.length / 16000) * 50) + 4));
+        const pooled = new Array(dim).fill(0);
         for (let t = 0; t < activeFrames; t++) {
-          const offset = t * dim;
-          for (let d = 0; d < dim; d++) {
-            vec[d] += hidden.data[offset + d];
-          }
+          const base = t * dim;
+          for (let d = 0; d < dim; d++) pooled[d] += hidden.data[base + d];
         }
-        let norm = 0;
+        let normSq = 0;
         for (let d = 0; d < dim; d++) {
-          vec[d] /= activeFrames;
-          norm += vec[d] * vec[d];
+          pooled[d] /= activeFrames;
+          normSq += pooled[d] * pooled[d];
         }
-        norm = Math.sqrt(norm) || 1;
-        embedding384 = Array.from(vec, v => Number((v / norm).toFixed(4)));
+        const norm = Math.sqrt(normSq) || 1;
+        for (let d = 0; d < dim; d++) pooled[d] /= norm;
+        embedding = pooled;
       }
-    } catch (e) {
-      embedding384 = null;
     }
+  } catch (e) {
+    embedding = null;
   }
 
-  const generatedIds = await model.generate({
-    ...inputs,
-    max_new_tokens: 24,
-    do_sample: false
-  });
-  const decoded = tokenizer.batch_decode(generatedIds, { skip_special_tokens: true });
-  const text = (decoded && decoded[0]) ? decoded[0].trim() : '';
-  return { text, embedding384 };
+  return { text, embedding };
 }
 
 // ============================================================================
@@ -666,44 +618,6 @@ function redoTurnModeMove() {
 
   updateTurningModeUI();
   enqueueTurnModeAnimations([{ move: nextMove, dir: 1, beforeColors, afterColors }]);
-}
-
-function replaceLastVoiceBurstCleanly(wasBuffered, prevMoveCount, replacementMoves) {
-  cancelTurnModeAnim();
-  if (wasBuffered) {
-    for (let i = 0; i < prevMoveCount && turnModeState.bufferedMoves.length > 0; i++) {
-      turnModeState.bufferedMoves.pop();
-    }
-    for (const m of replacementMoves) {
-      turnModeState.bufferedMoves.push(m);
-    }
-    currentColors = recomputeBoardFromHistory();
-    updateTurningModeUI();
-    draw();
-    return;
-  }
-
-  for (let i = 0; i < prevMoveCount && turnModeState.appliedMoves.length > 0; i++) {
-    turnModeState.appliedMoves.pop();
-  }
-  let runningColors = recomputeBoardFromHistory();
-  if (replacementMoves.length > 0) {
-    const steps = [];
-    for (const m of replacementMoves) {
-      const before = [...runningColors];
-      const after = applyMoveToMapping(before, m.faceIdx, m.turns);
-      turnModeState.appliedMoves.push(m);
-      steps.push({ move: m, dir: 1, beforeColors: before, afterColors: after });
-      runningColors = after;
-    }
-    turnModeState.redoStack = [];
-    updateTurningModeUI();
-    enqueueTurnModeAnimations(steps);
-  } else {
-    currentColors = runningColors;
-    updateTurningModeUI();
-    draw();
-  }
 }
 
 function copyTurnModeText(mode) {
