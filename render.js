@@ -12,7 +12,6 @@ const EDGES = [
   [0,4],[1,5],[2,6],[3,7]
 ];
 
-// 3x3 Screen-Space Orientation Matrix (replaces gimbal-locked Euler updates)
 let viewMatrix = [
   [1, 0, 0],
   [0, 1, 0],
@@ -42,12 +41,10 @@ function makeRotZ(a) {
   return [[c, -s, 0], [s, c, 0], [0, 0, 1]];
 }
 
-// Initialize viewMatrix from starting Euler angles (rotX, rotY, rotZ)
 function syncViewMatrixFromEuler() {
   viewMatrix = multiplyMat3(makeRotZ(rotZ), multiplyMat3(makeRotY(rotY), makeRotX(rotX)));
 }
 
-// Pre-multiply incremental screen-space rotation around screen X, Y, or Z axes
 function applyScreenRotation(dRotX, dRotY, dRotZ) {
   if (dRotX !== 0) viewMatrix = multiplyMat3(makeRotX(dRotX), viewMatrix);
   if (dRotY !== 0) viewMatrix = multiplyMat3(makeRotY(dRotY), viewMatrix);
@@ -188,7 +185,16 @@ function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeTex
   }
 }
 
+let cachedSolvedMarkerSet = null;
+
 function getStickerHighlightInfo(slotIdx) {
+  if (typeof isTurningMode === 'function' && isTurningMode()) {
+    if (cachedSolvedMarkerSet && cachedSolvedMarkerSet.has(slotIdx)) {
+      return { highlighted: true, badge: '✓', color: '#22c55e' };
+    }
+    return { highlighted: false, badge: '', color: '#ffffff' };
+  }
+
   if (typeof isTraceMode === 'function' && isTraceMode() && traceState.active) {
     const { showHighlight } = getTraceCueModes();
     if (traceState.reviewing) {
@@ -297,6 +303,10 @@ let dragZMode = false;
 
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  cachedSolvedMarkerSet = (typeof isTurningMode === 'function' && isTurningMode() && !window.activeTurnAnim && typeof getSolvedCrossAndF2LSlots === 'function')
+    ? getSolvedCrossAndF2LSlots()
+    : null;
 
   const display = document.getElementById('display-mode').value;
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
@@ -482,7 +492,6 @@ function draw() {
     }
   }
 
-  // Subtle trackball ring guide while dragging near outer edge or in Z-roll mode
   if (isDragging && dragMoved && dragZMode) {
     ctx.save();
     ctx.beginPath();
@@ -495,7 +504,7 @@ function draw() {
   }
 }
 
-// Screen-Space Trackball + Outer-Edge Z-Roll + Two-Finger Twist + Shift/Right-Click Z-Roll
+// Screen-Space Trackball + Outer-Edge Z-Roll + Two-Finger Twist + Shift/Right-Click Z-Roll + Trackpad Wheel
 let downX = 0, downY = 0;
 let lastX = 0, lastY = 0;
 let lastPinchAngle = null;
@@ -518,18 +527,15 @@ function applyTrackballDrag(prevClientX, prevClientY, currClientX, currClientY, 
   const p1 = getCanvasNormalizedCoords(currClientX, currClientY);
   const r = Math.hypot(p1.nx, p1.ny);
 
-  // Smooth blend: inside r <= 0.85 -> 100% X/Y tilt; outside r >= 1.15 -> 100% Z steering-wheel roll
   let zWeight = forceZOnly ? 1 : Math.max(0, Math.min(1, (r - 0.85) / 0.30));
   dragZMode = zWeight > 0.35;
 
   const dx = currClientX - prevClientX;
   const dy = currClientY - prevClientY;
 
-  // Screen-space X/Y rotation (dragging right turns right, dragging down tilts down)
   const dRotY = (1 - zWeight) * dx * 0.012;
   const dRotX = (1 - zWeight) * dy * 0.012;
 
-  // Steering-wheel Z-axis angle around screen center (positive = CCW in standard math, inverted for canvas Y-down)
   let dRotZ = 0;
   if (zWeight > 0) {
     const a0 = Math.atan2(prevClientY - p0.cy, prevClientX - p0.cx);
@@ -643,15 +649,13 @@ window.addEventListener('touchend', e => {
     lastY = e.touches[0].clientY;
   }
 });
-// Laptop Trackpad Two-Finger Drag -> Z-Axis Steering-Wheel Rotation
+
 let wheelZRingTimer = null;
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
-  // Use dominant swipe direction (horizontal swipe left/right or vertical swipe up/down)
   const delta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : -e.deltaY;
   applyScreenRotation(0, 0, -delta * 0.006);
 
-  // Briefly show the subtle Z-roll trackball ring guide during trackpad twist
   isDragging = true;
   dragMoved = true;
   dragZMode = true;
