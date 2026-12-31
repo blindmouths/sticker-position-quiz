@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, TensorFlow.js Speech-Commands Transfer Learning, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Onset-Aligned 2D Spectrogram CNN, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -81,17 +81,19 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
-// TensorFlow.js Speech-Commands 2D Spectrogram CNN Transfer Recognizer
+// Onset-Aligned 2D Spectrogram Convolutional Neural Network (TensorFlow.js)
 // ============================================================================
-const TF_MODEL_STORAGE_URL = 'indexeddb://rubiks-cube-turns-cnn-v1';
+const CNN_MODEL_URL = 'indexeddb://rubiks-onset-cnn-v1';
+const CNN_SAMPLES_KEY = 'rubiks_onset_cnn_samples_v1';
 const NPM_CDN_PREFIX = ['https:', '//', 'cdn.', 'jsdelivr', '.net', '/npm/'].join('');
 const TFJS_CDN_URL = NPM_CDN_PREFIX + '@tensorflow/tfjs@4.22.0/dist/tf.min.js';
-const SPEECH_COMMANDS_CDN_URL = NPM_CDN_PREFIX + '@tensorflow-models/speech-commands@0.5.4/dist/speech-commands.min.js';
 
-let tfBaseRecognizer = null;
-let tfTransferRecognizer = null;
-let tfModelTrained = false;
-let tfInitPromise = null;
+const SPEC_TIME_STEPS = 24; // Fixed 24 frames (~380ms) aligned cleanly on consonant onset
+const SPEC_FREQ_BINS = 32;  // 32 log-spaced frequency bands (130Hz - 7.5kHz)
+
+let cnnModel = null;
+let cnnSamples = {}; // { label: [ flatFloatArray(24*32), ... ] }
+let tfLoadPromise = null;
 
 function loadExternalScriptOnce(src) {
   return new Promise((resolve, reject) => {
@@ -111,107 +113,234 @@ function loadExternalScriptOnce(src) {
   });
 }
 
-async function ensureTfSpeechRecognizer() {
-  if (tfTransferRecognizer) return tfTransferRecognizer;
-  if (tfInitPromise) return tfInitPromise;
+function loadSavedCnnSamples() {
+  try {
+    const raw = localStorage.getItem(CNN_SAMPLES_KEY);
+    if (raw) cnnSamples = JSON.parse(raw) || {};
+  } catch (e) {
+    cnnSamples = {};
+  }
+}
 
-  tfInitPromise = (async () => {
+function saveCnnSamplesToStorage() {
+  try {
+    localStorage.setItem(CNN_SAMPLES_KEY, JSON.stringify(cnnSamples));
+  } catch (e) {}
+}
+
+async function ensureOnsetCnnReady() {
+  loadSavedCnnSamples();
+  if (window.tf && cnnModel) return cnnModel;
+  if (tfLoadPromise) return tfLoadPromise;
+
+  tfLoadPromise = (async () => {
     const fb = document.getElementById('tm-feedback');
-    if (fb) {
+    if (fb && !window.tf) {
       fb.style.color = 'var(--muted)';
-      fb.textContent = 'Downloading TensorFlow audio engine (1/2)...';
+      fb.textContent = 'Downloading TensorFlow.js neural engine...';
     }
-
     await loadExternalScriptOnce(TFJS_CDN_URL);
 
-    if (fb) {
-      fb.style.color = 'var(--muted)';
-      fb.textContent = 'Downloading Speech Commands CNN (2/2)...';
-    }
-
-    await loadExternalScriptOnce(SPEECH_COMMANDS_CDN_URL);
-
-    if (fb) {
-      fb.style.color = 'var(--muted)';
-      fb.textContent = 'Initializing spectrogram model...';
-    }
-
-    tfBaseRecognizer = speechCommands.create('BROWSER_FFT');
-    await tfBaseRecognizer.ensureModelLoaded();
-    tfTransferRecognizer = tfBaseRecognizer.createTransfer('cube-turns-v1');
-
     try {
-      await tfTransferRecognizer.load(TF_MODEL_STORAGE_URL);
-      const counts = tfTransferRecognizer.countExamples();
-      const total = Object.values(counts).reduce((a, b) => a + b, 0);
-      tfModelTrained = total > 0;
+      cnnModel = await tf.loadLayersModel(CNN_MODEL_URL);
+      if (fb) {
+        fb.style.color = 'var(--good)';
+        fb.textContent = 'Onset CNN voice model loaded! Tap Mic to start.';
+      }
     } catch (e) {
-      tfModelTrained = false;
-    }
-
-    if (fb) {
-      fb.style.color = 'var(--good)';
-      fb.textContent = tfModelTrained
-        ? 'Neural voice model loaded! Tap Mic to start.'
-        : 'Neural audio engine ready! Record Noise & syllables below.';
+      cnnModel = null;
+      if (fb) {
+        fb.style.color = 'var(--muted)';
+        fb.textContent = 'Neural engine ready! Record syllables in Train & tap Train & Save.';
+      }
     }
     if (typeof renderTrainerPills === 'function') renderTrainerPills();
-    return tfTransferRecognizer;
+    return cnnModel;
   })();
 
   try {
-    return await tfInitPromise;
+    return await tfLoadPromise;
   } catch (err) {
-    tfInitPromise = null;
-    const fb = document.getElementById('tm-feedback');
-    if (fb) {
-      fb.style.color = 'var(--bad)';
-      fb.textContent = err.message || 'Failed to load neural audio model.';
-    }
+    tfLoadPromise = null;
     throw err;
   }
 }
 
-function getTfExampleCounts() {
-  if (!tfTransferRecognizer) return {};
-  try {
-    return tfTransferRecognizer.countExamples() || {};
-  } catch (e) {
-    return {};
+// Convert captured raw FFT frames into an onset-aligned, zero-mean unit-variance 24x32 2D spectrogram
+function buildOnsetAlignedSpectrogram(rawFrames) {
+  if (!rawFrames || rawFrames.length < 6) return null;
+
+  const energies = rawFrames.map(f => f.reduce((s, v) => s + v, 0));
+  const peak = Math.max(...energies);
+  if (peak < 25) return null;
+
+  // Align strictly to exact consonant onset (where energy rises past 22% of peak, minus 2 pre-roll frames)
+  let onsetIdx = 0;
+  while (onsetIdx < rawFrames.length - 5 && energies[onsetIdx] < peak * 0.22) onsetIdx++;
+  const start = Math.max(0, onsetIdx - 2);
+  const aligned = rawFrames.slice(start, start + SPEC_TIME_STEPS);
+
+  // Pad trailing frames with quiet baseline if utterance was shorter than 24 frames
+  const out = new Array(SPEC_TIME_STEPS * SPEC_FREQ_BINS).fill(0);
+  let sum = 0;
+  let count = 0;
+
+  for (let t = 0; t < SPEC_TIME_STEPS; t++) {
+    const frame = t < aligned.length ? aligned[t] : null;
+    for (let f = 0; f < SPEC_FREQ_BINS; f++) {
+      const val = frame ? Math.log1p(frame[f]) : 0;
+      out[t * SPEC_FREQ_BINS + f] = val;
+      sum += val;
+      count++;
+    }
   }
+
+  // Z-score normalize across the 2D spectrogram so volume differences don't affect CNN
+  const mean = sum / count;
+  let sqSum = 0;
+  for (let i = 0; i < out.length; i++) {
+    const d = out[i] - mean;
+    out[i] = d;
+    sqSum += d * d;
+  }
+  const std = Math.sqrt(sqSum / count) || 1;
+  for (let i = 0; i < out.length; i++) {
+    out[i] /= std;
+  }
+  return out;
 }
 
-async function trainAndSaveTfModel(onProgressEpoch = null) {
-  const rec = await ensureTfSpeechRecognizer();
-  const counts = getTfExampleCounts();
-  const labelsWithData = Object.keys(counts).filter(k => counts[k] > 0);
-  if (labelsWithData.length < 2) {
-    throw new Error('Record at least 2 different classes (e.g., Noise + 1 syllable) before training.');
+// Build & train a compact 2D Convolutional Neural Network over the 24x32 spectrograms
+async function trainOnsetCnnModel(onEpochProgress = null) {
+  await ensureOnsetCnnReady();
+
+  const xsList = [];
+  const ysList = [];
+
+  for (let classIdx = 0; classIdx < ALL_VOICE_LABELS.length; classIdx++) {
+    const lbl = ALL_VOICE_LABELS[classIdx];
+    const samples = cnnSamples[lbl] || [];
+    for (const spec of samples) {
+      if (!Array.isArray(spec) || spec.length !== SPEC_TIME_STEPS * SPEC_FREQ_BINS) continue;
+      xsList.push(spec);
+      ysList.push(classIdx);
+
+      // Data augmentation: +1 and -1 time-frame shift so slight onset jitter never fools the CNN
+      const shiftPlus = new Array(spec.length).fill(0);
+      const shiftMinus = new Array(spec.length).fill(0);
+      for (let t = 0; t < SPEC_TIME_STEPS; t++) {
+        for (let f = 0; f < SPEC_FREQ_BINS; f++) {
+          if (t > 0) shiftPlus[t * SPEC_FREQ_BINS + f] = spec[(t - 1) * SPEC_FREQ_BINS + f];
+          if (t < SPEC_TIME_STEPS - 1) shiftMinus[t * SPEC_FREQ_BINS + f] = spec[(t + 1) * SPEC_FREQ_BINS + f];
+        }
+      }
+      xsList.push(shiftPlus, shiftMinus);
+      ysList.push(classIdx, classIdx);
+    }
   }
 
-  await rec.train({
-    epochs: 40,
-    batchSize: 16,
-    callback: {
-      onEpochEnd: async (epoch, logs) => {
-        if (onProgressEpoch) onProgressEpoch(epoch + 1, 40, logs);
+  const distinctClasses = new Set(ysList).size;
+  if (distinctClasses < 2) {
+    throw new Error('Record samples for at least 2 different syllables before training.');
+  }
+
+  if (cnnModel) {
+    try { cnnModel.dispose(); } catch (e) {}
+    cnnModel = null;
+  }
+
+  const model = tf.sequential();
+  model.add(tf.layers.conv2d({
+    inputShape: [SPEC_TIME_STEPS, SPEC_FREQ_BINS, 1],
+    filters: 16,
+    kernelSize: [3, 3],
+    activation: 'relu',
+    padding: 'same'
+  }));
+  model.add(tf.layers.maxPooling2d({ poolSize: [2, 2] }));
+  model.add(tf.layers.conv2d({
+    filters: 32,
+    kernelSize: [3, 3],
+    activation: 'relu',
+    padding: 'same'
+  }));
+  model.add(tf.layers.maxPooling2d({ poolSize: [2, 2] }));
+  model.add(tf.layers.flatten());
+  model.add(tf.layers.dropout({ rate: 0.3 }));
+  model.add(tf.layers.dense({ units: 48, activation: 'relu' }));
+  model.add(tf.layers.dense({ units: ALL_VOICE_LABELS.length, activation: 'softmax' }));
+
+  model.compile({
+    optimizer: tf.train.adam(0.002),
+    loss: 'sparseCategoricalCrossentropy',
+    metrics: ['accuracy']
+  });
+
+  const numExamples = xsList.length;
+  const xData = new Float32Array(numExamples * SPEC_TIME_STEPS * SPEC_FREQ_BINS);
+  for (let i = 0; i < numExamples; i++) {
+    xData.set(xsList[i], i * SPEC_TIME_STEPS * SPEC_FREQ_BINS);
+  }
+
+  const xsTensor = tf.tensor4d(xData, [numExamples, SPEC_TIME_STEPS, SPEC_FREQ_BINS, 1]);
+  const ysTensor = tf.tensor1d(new Float32Array(ysList), 'float32');
+
+  const totalEpochs = 35;
+  try {
+    await model.fit(xsTensor, ysTensor, {
+      epochs: totalEpochs,
+      batchSize: Math.min(16, numExamples),
+      shuffle: true,
+      callbacks: {
+        onEpochEnd: async (epoch, logs) => {
+          if (onEpochProgress) onEpochProgress(epoch + 1, totalEpochs, logs);
+        }
+      }
+    });
+  } finally {
+    xsTensor.dispose();
+    ysTensor.dispose();
+  }
+
+  cnnModel = model;
+  try {
+    await cnnModel.save(CNN_MODEL_URL);
+  } catch (e) {}
+}
+
+function predictOnsetSpectrogram(spec) {
+  if (!cnnModel || !window.tf || !spec) return null;
+  return tf.tidy(() => {
+    const input = tf.tensor4d(new Float32Array(spec), [1, SPEC_TIME_STEPS, SPEC_FREQ_BINS, 1]);
+    const probs = cnnModel.predict(input).dataSync();
+    let bestIdx = 0;
+    let secondProb = -Infinity;
+    for (let i = 1; i < probs.length; i++) {
+      if (probs[i] > probs[bestIdx]) {
+        secondProb = probs[bestIdx];
+        bestIdx = i;
+      } else if (probs[i] > secondProb) {
+        secondProb = probs[i];
       }
     }
+    return {
+      label: ALL_VOICE_LABELS[bestIdx],
+      confidence: probs[bestIdx],
+      margin: probs[bestIdx] - (secondProb === -Infinity ? 0 : secondProb)
+    };
   });
-  tfModelTrained = true;
-  try {
-    await rec.save(TF_MODEL_STORAGE_URL);
-  } catch (e) {}
 }
 
-async function resetAllTfExamples() {
-  if (tfBaseRecognizer) {
-    tfTransferRecognizer = tfBaseRecognizer.createTransfer('cube-turns-v1');
+async function clearAllCnnData() {
+  cnnSamples = {};
+  saveCnnSamplesToStorage();
+  if (cnnModel) {
+    try { cnnModel.dispose(); } catch (e) {}
+    cnnModel = null;
   }
-  tfModelTrained = false;
-  try {
-    await tf.io.removeModel(TF_MODEL_STORAGE_URL);
-  } catch (e) {}
+  if (window.tf) {
+    try { await tf.io.removeModel(CNN_MODEL_URL); } catch (e) {}
+  }
 }
 
 // ============================================================================
@@ -325,7 +454,7 @@ function playNextTurnModeAnim() {
 
   const baseAngle = move.turns === 2 ? Math.PI : (move.turns === 1 ? Math.PI / 2 : -Math.PI / 2);
   const targetAngle = dir * baseAngle;
-  const duration = move.turns === 2 ? 260 : 190;
+  const duration = move.turns === 2 ? 240 : 175;
   const startTime = performance.now();
 
   function tick(now) {
