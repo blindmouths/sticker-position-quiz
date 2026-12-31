@@ -50,8 +50,6 @@ function generateTurnSequence(minLen, maxLen) {
   return seq;
 }
 
-// Rotate any 3D vector p by 90 degrees clockwise looking directly at face (where +u is right, +v is up):
-// dot(p, u) -> -dot(p, v), dot(p, v) -> +dot(p, u), dot(p, n) -> unchanged
 function rotateVectorCWOnFace(p, face) {
   const { normal: n, u, v } = face;
   const dn = p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
@@ -147,9 +145,10 @@ function getTraceCueSummaryForStep(stepIdx) {
   const slots = traceState.stepPositions[stepIdx] || [];
   if (textMode === 'none') return '';
 
+  const sameType = slots.length === 2 && STICKERS[slots[0]].type === STICKERS[slots[1]].type;
   return slots.map((slotIdx, i) => {
     const label = formatTraceStickerLabel(slotIdx, textMode);
-    return slots.length > 1 ? `#${i + 1}: ${label}` : label;
+    return sameType ? `#${i + 1}: ${label}` : label;
   }).join('   |   ');
 }
 
