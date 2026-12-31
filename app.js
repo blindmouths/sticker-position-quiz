@@ -615,7 +615,7 @@ function handleSolvedAnswerMatch(matched) {
     feedback.textContent = `Correct! ${summary}`;
     const flow = document.getElementById('trace-review-flow')?.value || 'end_first';
     const startStep = flow === 'step_first' ? 1 : traceState.sequence.length;
-    enterTraceReviewMode(startStep);
+    enterTraceReviewMode(startStep, flow === 'step_first');
   } else {
     feedback.textContent = `${isFindOnCubeMode() ? 'Found' : 'Correct'}! ${summary}`;
     setTimeout(startTurn, 750);
