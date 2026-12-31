@@ -184,7 +184,6 @@ const WHISPER_MODEL_ID = 'Xenova/whisper-tiny.en';
 let whisperBundle = null;
 let whisperLoadPromise = null;
 
-// Phonetic spellings whose subword tokens are the ONLY tokens Whisper is allowed to emit
 const ALLOWED_SYLLABLE_STRINGS = [
   'Ta', 'Tu', 'Ti', 'Ra', 'Ru', 'Ri', 'Ba', 'Bu', 'Bi',
   'Ga', 'Gu', 'Gi', 'Ja', 'Ju', 'Ji', 'La', 'Lu', 'Li', 'Go',
@@ -228,18 +227,40 @@ async function ensureWhisperTinyReady() {
       })
     ]);
 
-    // Build exact whitelist of Whisper subword token IDs so Whisper CANNOT hallucinate English sentences
+    // Build exact whitelist of Whisper subword + special token IDs
     const allowedTokenIds = new Set();
-    const eosId = tokenizer.eos_token_id;
-    if (typeof eosId === 'number') allowedTokenIds.add(eosId);
 
-    // Include Whisper prefix control tokens (<|startoftranscript|>, <|notimestamps|>, etc.)
-    const controlTokens = ['<|startoftranscript|>', '<|en|>', '<|transcribe|>', '<|notimestamps|>', '<|endoftext|>'];
-    for (const ct of controlTokens) {
-      const id = tokenizer.convert_tokens_to_ids(ct);
+    // Add EOS / BOS / decoder_start / forced_decoder_ids from model & generation_config
+    const genCfg = model.generation_config || {};
+    const modCfg = model.config || {};
+    for (const id of [
+      tokenizer.eos_token_id,
+      tokenizer.bos_token_id,
+      genCfg.eos_token_id,
+      genCfg.bos_token_id,
+      genCfg.decoder_start_token_id,
+      modCfg.eos_token_id,
+      modCfg.bos_token_id,
+      modCfg.decoder_start_token_id
+    ]) {
       if (typeof id === 'number' && id >= 0) allowedTokenIds.add(id);
     }
+    if (Array.isArray(genCfg.forced_decoder_ids)) {
+      for (const pair of genCfg.forced_decoder_ids) {
+        if (Array.isArray(pair) && typeof pair[1] === 'number') allowedTokenIds.add(pair[1]);
+      }
+    }
 
+    // Encode special control tokens directly via tokenizer.encode()
+    const controlTokens = ['<|startoftranscript|>', '<|en|>', '<|transcribe|>', '<|notimestamps|>', '<|endoftext|>'];
+    for (const ct of controlTokens) {
+      try {
+        const ids = tokenizer.encode(ct, { add_special_tokens: false });
+        for (const tid of ids) allowedTokenIds.add(tid);
+      } catch (e) {}
+    }
+
+    // Add all subword token IDs for our 19 CV syllables
     for (const word of ALLOWED_SYLLABLE_STRINGS) {
       for (const variant of [word, ' ' + word]) {
         const encoded = tokenizer.encode(variant, { add_special_tokens: false });
@@ -249,7 +270,6 @@ async function ensureWhisperTinyReady() {
       }
     }
 
-    // Custom LogitsProcessor: sets every non-syllable token logit to -Infinity
     class SyllableWhitelistLogitsProcessor extends transformers.LogitsProcessor {
       _call(inputIds, logits) {
         const data = logits.data;
