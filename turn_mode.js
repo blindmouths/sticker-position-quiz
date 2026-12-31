@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Multi-Syllable Closed-Set Voice, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Local WebAudio Acoustic Classifier, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -9,6 +9,13 @@ const TURN_CONSONANT_ORDER = [
   { c: 'G', prime: 7,  name: 'Green' },
   { c: 'J', prime: 11, name: 'Orange' },
   { c: 'L', prime: 13, name: 'Yellow' }
+];
+
+const ALL_VOICE_LABELS = [
+  'Ta', 'Ra', 'Ba', 'Ga', 'Ja', 'La',
+  'Tu', 'Ru', 'Bu', 'Gu', 'Ju', 'Lu',
+  'Ti', 'Ri', 'Bi', 'Gi', 'Ji', 'Li',
+  'Apply'
 ];
 
 function isTurningMode() {
@@ -74,105 +81,105 @@ function parseMoveNotationString(rawText) {
   return moves;
 }
 
-// Multi-Syllable Closed-Set Phonetic Decomposer:
-// Splits multi-syllable words (e.g., "Tega" -> Ti + Ga) and maps every CV chunk to Ta..Li, plus "apply" to execute queue
-function parseSpokenTurnSyllables(transcript) {
-  const words = transcript.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
-  const parsed = [];
+// ============================================================================
+// Pure Local WebAudio Acoustic Syllable Classifier (Zero Cloud / Zero English)
+// ============================================================================
+const VOICE_PROFILE_KEY = 'rubiks_prime_acoustic_profile_v1';
+let acousticTemplates = {}; // { label: [ [features...], ... ] }
 
-  function pushSyllable(syl) {
-    const moves = parseMoveNotationString(syl);
-    if (moves.length > 0) parsed.push({ move: moves[0] });
+function loadAcousticTemplates() {
+  try {
+    const raw = localStorage.getItem(VOICE_PROFILE_KEY);
+    if (raw) acousticTemplates = JSON.parse(raw) || {};
+  } catch (e) {
+    acousticTemplates = {};
   }
-
-  function mapConsonant(onset) {
-    if (/^(th|t|d)/.test(onset)) return 'T';
-    if (/^(wr|r)/.test(onset)) return 'R';
-    if (/^b/.test(onset)) return 'B';
-    if (/^(gh|g|k|c)/.test(onset)) return 'G';
-    if (/^(ch|j)/.test(onset)) return 'J';
-    if (/^l/.test(onset)) return 'L';
-    return null;
-  }
-
-  function mapVowel(vStr, isFinalSyllable) {
-    // 'u' = oo/ou/ew/ue/ui or 'o' in open "go/to/do/lou/boo/roo/joo"
-    if (/^(oo|ou|ew|ue|ui)/.test(vStr)) return 'u';
-    if (vStr === 'o' && isFinalSyllable) return 'u';
-    if (/^u/.test(vStr)) return 'u';
-    // 'i' = ee/ea/ei/ie/y/i, or open final 'e' ("te", "re", "be", "ge", "je", "le", "tega" -> Ti+Ga)
-    if (/^(ee|ea|ei|ie|y|i)/.test(vStr)) return 'i';
-    if (vStr === 'e' && !isFinalSyllable) return 'i';
-    // 'a' = ah/uh/eh/aw/a/o (default)
-    return 'a';
-  }
-
-  // Whole-word exact phonetic overrides for irregular English spellings
-  const wordOverrides = {
-    the: ['Ta'], a: ['Ta'], uh: ['Ta'], ah: ['Ta'],
-    to: ['Tu'], too: ['Tu'], two: ['Tu'], through: ['Tu'], threw: ['Tu'], true: ['Tu'],
-    tea: ['Ti'], tee: ['Ti'], t: ['Ti'],
-    are: ['Ra'], our: ['Ra'], raw: ['Ra'], rock: ['Ra'], rot: ['Ra'], run: ['Ra'], rough: ['Ra'],
-    rue: ['Ru'], room: ['Ru'], rude: ['Ru'], roof: ['Ru'], root: ['Ru'],
-    re: ['Ri'], read: ['Ri'], reed: ['Ri'], real: ['Ri'], reach: ['Ri'],
-    bar: ['Ba'], bah: ['Ba'], but: ['Ba'], bug: ['Ba'], bus: ['Ba'], box: ['Ba'], bob: ['Ba'],
-    boo: ['Bu'], boom: ['Bu'], boot: ['Bu'], book: ['Bu'], blue: ['Bu'],
-    be: ['Bi'], bee: ['Bi'], b: ['Bi'], beat: ['Bi'], bean: ['Bi'],
-    go: ['Gu'], goo: ['Gu'], good: ['Gu'], goop: ['Gu'],
-    got: ['Ga'], god: ['Ga'], gum: ['Ga'], gun: ['Ga'], guy: ['Ga'], guard: ['Ga'],
-    gee: ['Gi'], geek: ['Gi'], gear: ['Gi'], give: ['Gi'], key: ['Gi'],
-    jeff: ['Ja'], just: ['Ja'], judge: ['Ja'], jug: ['Ja'], jump: ['Ja'], jar: ['Ja'], jaw: ['Ja'], job: ['Ja'],
-    gen: ['Ja'], gem: ['Ja'], general: ['Ja'],
-    jew: ['Ju'], joo: ['Ju'], june: ['Ju'], juice: ['Ju'], you: ['Ju'],
-    jeep: ['Ji'], jean: ['Ji'], g: ['Ji'],
-    la: ['La'], law: ['La'], lot: ['La'], love: ['La'], luck: ['La'], lunch: ['La'],
-    lou: ['Lu'], loo: ['Lu'], lieu: ['Lu'], loop: ['Lu'], look: ['Lu'], luke: ['Lu'],
-    lee: ['Li'], lea: ['Li'], lead: ['Li'], leave: ['Li'], lip: ['Li'],
-    taboo: ['Ta', 'Bu'], tarry: ['Ta', 'Ri'], terry: ['Ta', 'Ri'], tully: ['Ta', 'Li'],
-    ruby: ['Ru', 'Bi'], rudy: ['Ru', 'Di'], riley: ['Ri', 'Li'],
-    bally: ['Ba', 'Li'], billy: ['Bi', 'Li'], bully: ['Bu', 'Li'],
-    jolly: ['Ja', 'Li'], julie: ['Ju', 'Li'], gally: ['Ga', 'Li'], gully: ['Ga', 'Li']
-  };
-
-  for (const w of words) {
-    // Queue execution trigger command ("apply" / "run" / "execute" — avoids "go" colliding with Gu)
-    if (w === 'apply' || w === 'run' || w === 'execute') {
-      parsed.push({ command: 'apply' });
-      continue;
-    }
-
-    if (wordOverrides[w]) {
-      for (const syl of wordOverrides[w]) pushSyllable(syl);
-      continue;
-    }
-
-    // Decompose multi-syllable words into sequential (consonant cluster + vowel cluster) chunks
-    // e.g. "tega" -> ["te", "ga"] -> Ti + Ga; "ragatu" -> ["ra", "ga", "tu"] -> Ra + Ga + Tu
-    const chunkRegex = /(th|wr|gh|ch|[trbgjldkc])([aeiouy]+)/g;
-    const chunks = [];
-    let match;
-    while ((match = chunkRegex.exec(w)) !== null) {
-      chunks.push({ onset: match[1], vowels: match[2] });
-    }
-
-    if (chunks.length > 0) {
-      for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-        const ch = chunks[cIdx];
-        const cons = mapConsonant(ch.onset);
-        if (!cons) continue;
-        // Drop silent trailing 'e' if it's a separate dummy chunk at the end of a multi-chunk word (e.g. "jude" -> "ju" + "de")
-        if (cIdx > 0 && cIdx === chunks.length - 1 && ch.vowels === 'e' && w.endsWith('e') && chunks[cIdx - 1].vowels !== 'e') {
-          continue;
-        }
-        const isLast = cIdx === chunks.length - 1;
-        const vow = mapVowel(ch.vowels, isLast);
-        pushSyllable(cons + vow);
-      }
-    }
-  }
-  return parsed;
 }
 
+function saveAcousticTemplates() {
+  try {
+    localStorage.setItem(VOICE_PROFILE_KEY, JSON.stringify(acousticTemplates));
+  } catch (e) {}
+}
+
+function clearAcousticTemplates() {
+  acousticTemplates = {};
+  try { localStorage.removeItem(VOICE_PROFILE_KEY); } catch (e) {}
+}
+
+// Compress a sequence of FFT frames from one spoken syllable into a fixed 5-slice x 24-band spectral fingerprint (120 floats)
+// Preserves consonant onset (slice 0-1), transition (slice 2), and vowel steady-state (slice 3-4)
+function extractSyllableFingerprint(frames) {
+  if (!frames || frames.length === 0) return null;
+  const numSlices = 5;
+  const numBands = 24;
+  const vec = [];
+
+  for (let s = 0; s < numSlices; s++) {
+    const startIdx = Math.floor((s / numSlices) * frames.length);
+    const endIdx = Math.max(startIdx + 1, Math.floor(((s + 1) / numSlices) * frames.length));
+    const sliceAvg = new Array(numBands).fill(0);
+
+    for (let f = startIdx; f < endIdx; f++) {
+      const frame = frames[f];
+      for (let b = 0; b < numBands; b++) {
+        sliceAvg[b] += frame[b];
+      }
+    }
+    const count = endIdx - startIdx;
+    // L2-normalize each time slice independently so consonant bursts aren't drowned out by louder vowels
+    let norm = 0;
+    for (let b = 0; b < numBands; b++) {
+      sliceAvg[b] /= count;
+      norm += sliceAvg[b] * sliceAvg[b];
+    }
+    norm = Math.sqrt(norm) || 1;
+    for (let b = 0; b < numBands; b++) {
+      vec.push(sliceAvg[b] / norm);
+    }
+  }
+  return vec;
+}
+
+function cosineSimilarity(a, b) {
+  if (!a || !b || a.length !== b.length) return -1;
+  let dot = 0;
+  for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
+  return dot; // Both vectors are already unit-norm per slice (max = 5.0)
+}
+
+function classifySyllableFingerprint(vec) {
+  if (!vec) return null;
+  let bestLabel = null;
+  let bestScore = -Infinity;
+  let secondScore = -Infinity;
+
+  for (const [label, samples] of Object.entries(acousticTemplates)) {
+    if (!Array.isArray(samples) || samples.length === 0) continue;
+    // Best match among recorded samples for this label
+    let labelMax = -Infinity;
+    for (const tmpl of samples) {
+      const score = cosineSimilarity(vec, tmpl);
+      if (score > labelMax) labelMax = score;
+    }
+    if (labelMax > bestScore) {
+      secondScore = bestScore;
+      bestScore = labelMax;
+      bestLabel = label;
+    } else if (labelMax > secondScore) {
+      secondScore = labelMax;
+    }
+  }
+
+  if (!bestLabel) return null;
+  // Normalized confidence (0..1)
+  const confidence = bestScore / 5.0;
+  return { label: bestLabel, confidence, margin: (bestScore - secondScore) / 5.0 };
+}
+
+// ============================================================================
+// Turning Mode Core State & Actions
+// ============================================================================
 let turnModeState = {
   startColors: [],
   scrambleMoves: [],
@@ -273,7 +280,7 @@ function playNextTurnModeAnim() {
 
   const baseAngle = move.turns === 2 ? Math.PI : (move.turns === 1 ? Math.PI / 2 : -Math.PI / 2);
   const targetAngle = dir * baseAngle;
-  const duration = move.turns === 2 ? 280 : 210;
+  const duration = move.turns === 2 ? 260 : 190;
   const startTime = performance.now();
 
   function tick(now) {
