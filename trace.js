@@ -1,4 +1,4 @@
-// Turn Notation Engine & Sequence Tracer
+// Turn Notation Engine, Sequence Tracer & Smooth Turn Animator
 // White=T(2), Yellow=L(13), Blue=B(5), Green=G(7), Red=R(3), Orange=J(11)
 const PRIME_TO_TURN_CONSONANT = { 2: 'T', 13: 'L', 5: 'B', 7: 'G', 3: 'R', 11: 'J' };
 const TURN_VOWELS = [
@@ -109,7 +109,20 @@ let traceState = {
   viewStep: 0
 };
 
+// Active 3D layer turn animation state
+window.activeTurnAnim = null;
+let turnAnimRafId = null;
+
+function cancelTurnAnimation() {
+  if (turnAnimRafId) {
+    cancelAnimationFrame(turnAnimRafId);
+    turnAnimRafId = null;
+  }
+  window.activeTurnAnim = null;
+}
+
 function buildTraceHistory(startSlots, baseColors, sequence) {
+  cancelTurnAnimation();
   let slotOccupant = Array.from({ length: 54 }, (_, i) => i);
   let colors = [...baseColors];
 
@@ -152,18 +165,73 @@ function getTraceCueSummaryForStep(stepIdx) {
   }).join('   |   ');
 }
 
-function setTraceReviewStep(newStep) {
+function animateSingleStep(fromStep, toStep) {
+  cancelTurnAnimation();
+  const isForward = toStep > fromStep;
+  const move = isForward ? traceState.sequence[fromStep] : traceState.sequence[toStep];
+  const dir = isForward ? 1 : -1;
+  const quarterAngle = move.turns === 2 ? Math.PI : (move.turns === 1 ? Math.PI / 2 : -Math.PI / 2);
+  const targetAngle = dir * quarterAngle;
+
+  // Render starting from `fromStep` colors and highlight positions while rotating the layer
+  currentColors = [...traceState.stepColors[fromStep]];
+  traceState.viewStep = toStep;
+  renderTraceReviewBar();
+
+  const duration = move.turns === 2 ? 360 : 270;
+  const startTime = performance.now();
+
+  function tick(now) {
+    const rawT = Math.min(1, (now - startTime) / duration);
+    // Smooth cubic ease-in-out
+    const eased = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+
+    if (rawT < 1) {
+      window.activeTurnAnim = {
+        faceIdx: move.faceIdx,
+        angleCW: targetAngle * eased,
+        sourceStep: fromStep
+      };
+      draw();
+      turnAnimRafId = requestAnimationFrame(tick);
+    } else {
+      window.activeTurnAnim = null;
+      turnAnimRafId = null;
+      currentColors = [...traceState.stepColors[toStep]];
+      draw();
+    }
+  }
+
+  turnAnimRafId = requestAnimationFrame(tick);
+}
+
+function setTraceReviewStep(newStep, allowAnimate = true) {
   if (!traceState.active) return;
   const maxStep = traceState.sequence.length;
-  traceState.viewStep = Math.max(0, Math.min(maxStep, newStep));
-  currentColors = [...traceState.stepColors[traceState.viewStep]];
+  const clamped = Math.max(0, Math.min(maxStep, newStep));
+  const prevStep = traceState.viewStep;
+  const animEnabled = document.getElementById('trace-turn-anim')?.value !== 'off';
+
+  if (allowAnimate && animEnabled && Math.abs(clamped - prevStep) === 1) {
+    animateSingleStep(prevStep, clamped);
+    return;
+  }
+
+  cancelTurnAnimation();
+  traceState.viewStep = clamped;
+  currentColors = [...traceState.stepColors[clamped]];
   renderTraceReviewBar();
   draw();
 }
 
-function enterTraceReviewMode(startAtStep) {
+function enterTraceReviewMode(startAtStep, animateFromZero = false) {
   traceState.reviewing = true;
-  setTraceReviewStep(startAtStep);
+  if (animateFromZero && startAtStep === 1) {
+    traceState.viewStep = 0;
+    setTraceReviewStep(1, true);
+  } else {
+    setTraceReviewStep(startAtStep, false);
+  }
 }
 
 function renderTraceReviewBar() {
