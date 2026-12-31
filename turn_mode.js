@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Variance-Weighted Acoustic Classifier, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, TensorFlow.js Speech-Commands Transfer Learning, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -81,180 +81,114 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
-// Variance-Weighted Acoustic Syllable Classifier (v4 compatible)
+// TensorFlow.js Speech-Commands 2D Spectrogram CNN Transfer Recognizer
 // ============================================================================
-const VOICE_PROFILE_KEY = 'rubiks_prime_acoustic_profile_v4';
-let acousticTemplates = {};
+const TF_MODEL_STORAGE_URL = 'indexeddb://rubiks-cube-turns-cnn-v1';
+let tfBaseRecognizer = null;
+let tfTransferRecognizer = null;
+let tfModelTrained = false;
+let tfInitPromise = null;
 
-function loadAcousticTemplates() {
+function loadExternalScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    if ([...document.scripts].some(s => s.src === src)) {
+      resolve();
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error(`Failed to load ${src}`));
+    document.head.appendChild(s);
+  });
+}
+
+async function ensureTfSpeechRecognizer() {
+  if (tfTransferRecognizer) return tfTransferRecognizer;
+  if (tfInitPromise) return tfInitPromise;
+
+  tfInitPromise = (async () => {
+    const fb = document.getElementById('tm-feedback');
+    if (fb) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = 'Loading neural audio model (one-time download)...';
+    }
+
+    await loadExternalScriptOnce('https://jsdelivr.net');
+    await loadExternalScriptOnce('https://jsdelivr.net');
+
+    tfBaseRecognizer = speechCommands.create('BROWSER_FFT');
+    await tfBaseRecognizer.ensureModelLoaded();
+    tfTransferRecognizer = tfBaseRecognizer.createTransfer('cube-turns-v1');
+
+    // Attempt to restore previously saved model + examples from IndexedDB
+    try {
+      await tfTransferRecognizer.load(TF_MODEL_STORAGE_URL);
+      const counts = tfTransferRecognizer.countExamples();
+      const total = Object.values(counts).reduce((a, b) => a + b, 0);
+      tfModelTrained = total > 0;
+    } catch (e) {
+      tfModelTrained = false;
+    }
+
+    if (fb) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = tfModelTrained
+        ? 'Neural voice model loaded! Tap Mic to start.'
+        : 'Neural audio engine ready. Tap Train to record your syllables.';
+    }
+    if (typeof renderTrainerPills === 'function') renderTrainerPills();
+    return tfTransferRecognizer;
+  })();
+
   try {
-    const raw = localStorage.getItem(VOICE_PROFILE_KEY);
-    if (raw) acousticTemplates = JSON.parse(raw) || {};
-  } catch (e) {
-    acousticTemplates = {};
+    return await tfInitPromise;
+  } catch (err) {
+    tfInitPromise = null;
+    throw err;
   }
 }
 
-function saveAcousticTemplates() {
+function getTfExampleCounts() {
+  if (!tfTransferRecognizer) return {};
   try {
-    localStorage.setItem(VOICE_PROFILE_KEY, JSON.stringify(acousticTemplates));
+    return tfTransferRecognizer.countExamples() || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+async function trainAndSaveTfModel(onProgressEpoch = null) {
+  const rec = await ensureTfSpeechRecognizer();
+  const counts = getTfExampleCounts();
+  const labelsWithData = Object.keys(counts).filter(k => counts[k] > 0);
+  if (labelsWithData.length < 2) {
+    throw new Error('Record at least 2 different syllables (or 1 syllable + Noise) before training.');
+  }
+
+  await rec.train({
+    epochs: 40,
+    batchSize: 16,
+    callback: {
+      onEpochEnd: async (epoch, logs) => {
+        if (onProgressEpoch) onProgressEpoch(epoch + 1, 40, logs);
+      }
+    }
+  });
+  tfModelTrained = true;
+  try {
+    await rec.save(TF_MODEL_STORAGE_URL);
   } catch (e) {}
 }
 
-function clearAcousticTemplates() {
-  acousticTemplates = {};
-  try { localStorage.removeItem(VOICE_PROFILE_KEY); } catch (e) {}
-}
-
-function computeNormalizedSpectrum(frameSlice, useDelta = false) {
-  const numBands = 28;
-  const vec = new Array(numBands).fill(0);
-
-  if (useDelta && frameSlice.length >= 2) {
-    for (let i = 1; i < frameSlice.length; i++) {
-      for (let b = 0; b < numBands; b++) {
-        vec[b] += Math.log1p(frameSlice[i][b]) - Math.log1p(frameSlice[i - 1][b]);
-      }
-    }
-    const n = frameSlice.length - 1;
-    for (let b = 0; b < numBands; b++) vec[b] /= n;
-  } else {
-    for (const frame of frameSlice) {
-      for (let b = 0; b < numBands; b++) {
-        vec[b] += Math.log1p(frame[b]);
-      }
-    }
-    const n = frameSlice.length || 1;
-    let mean = 0;
-    for (let b = 0; b < numBands; b++) {
-      vec[b] /= n;
-      mean += vec[b];
-    }
-    mean /= numBands;
-    for (let b = 0; b < numBands; b++) vec[b] -= mean;
+async function resetAllTfExamples() {
+  if (tfBaseRecognizer) {
+    tfTransferRecognizer = tfBaseRecognizer.createTransfer('cube-turns-v1');
   }
-
-  let norm = 0;
-  for (let b = 0; b < numBands; b++) norm += vec[b] * vec[b];
-  norm = Math.sqrt(norm) || 1;
-  for (let b = 0; b < numBands; b++) vec[b] /= norm;
-  return vec;
-}
-
-function extractSyllableFingerprint(rawFrames) {
-  if (!rawFrames || rawFrames.length < 7) return null;
-
-  const energies = rawFrames.map(f => f.reduce((s, v) => s + v, 0));
-  const peak = Math.max(...energies);
-  if (peak < 25) return null;
-
-  let onsetIdx = 0;
-  while (onsetIdx < rawFrames.length - 5 && energies[onsetIdx] < peak * 0.22) onsetIdx++;
-  const start = Math.max(0, onsetIdx - 1);
-
-  let end = rawFrames.length - 1;
-  while (end > start + 5 && energies[end] < peak * 0.20) end--;
-
-  const active = rawFrames.slice(start, end + 1);
-  if (active.length < 6) return null;
-
-  const burstFrames = active.slice(0, 3);
-  const transFrames = active.slice(1, Math.min(active.length, 6));
-  const vowelStart = Math.min(active.length - 2, Math.max(3, Math.floor(active.length * 0.38)));
-  const vowelFrames = active.slice(vowelStart);
-
-  return {
-    burst: computeNormalizedSpectrum(burstFrames, false),
-    trans: computeNormalizedSpectrum(transFrames, false),
-    delta: computeNormalizedSpectrum(transFrames, true),
-    vowel: computeNormalizedSpectrum(vowelFrames, false)
-  };
-}
-
-// Variance-weighted Z-score distance across a class's recorded templates
-// Automatically emphasizes frequency bands where your voice is consistent and ignores noisy bands
-function scoreAgainstClassTemplates(testVec, templateVecs) {
-  const dim = testVec.length;
-  const k = templateVecs.length;
-  if (k === 0) return -Infinity;
-
-  // Compute class mean per frequency band
-  const mean = new Array(dim).fill(0);
-  for (const v of templateVecs) {
-    for (let b = 0; b < dim; b++) mean[b] += v[b];
-  }
-  for (let b = 0; b < dim; b++) mean[b] /= k;
-
-  // Compute per-band variance (with floor so single-sample classes still work smoothly)
-  const invVar = new Array(dim).fill(1);
-  if (k >= 2) {
-    for (let b = 0; b < dim; b++) {
-      let sq = 0;
-      for (const v of templateVecs) {
-        const d = v[b] - mean[b];
-        sq += d * d;
-      }
-      const variance = sq / (k - 1);
-      invVar[b] = 1 / (variance + 0.012);
-    }
-  } else {
-    for (let b = 0; b < dim; b++) invVar[b] = 1 / 0.02;
-  }
-
-  // Distance to class centroid + nearest individual template (handles multi-pronunciation like "ah" + "uh"!)
-  let centroidDist = 0;
-  let weightSum = 0;
-  for (let b = 0; b < dim; b++) {
-    const d = testVec[b] - mean[b];
-    centroidDist += d * d * invVar[b];
-    weightSum += invVar[b];
-  }
-  const normCentroidDist = centroidDist / (weightSum || 1);
-
-  let minSampleDist = Infinity;
-  for (const v of templateVecs) {
-    let sDist = 0;
-    for (let b = 0; b < dim; b++) {
-      const d = testVec[b] - v[b];
-      sDist += d * d * invVar[b];
-    }
-    const normSDist = sDist / (weightSum || 1);
-    if (normSDist < minSampleDist) minSampleDist = normSDist;
-  }
-
-  // Blend nearest-template distance (70%, critical for dual "ah"/"uh" pronunciations) + centroid distance (30%)
-  const blendedDist = 0.70 * minSampleDist + 0.30 * normCentroidDist;
-  return Math.exp(-blendedDist * 18); // Convert distance to clean 0..1 similarity score
-}
-
-function classifySyllableFingerprint(fp) {
-  if (!fp || !fp.vowel || !fp.burst) return null;
-
-  const trainedEntries = Object.entries(acousticTemplates).filter(([, arr]) => Array.isArray(arr) && arr.length > 0);
-  if (trainedEntries.length === 0) return null;
-
-  let bestLabel = null;
-  let bestScore = -Infinity;
-
-  for (const [label, samples] of trainedEntries) {
-    const validSamples = samples.filter(t => t && t.burst && t.vowel);
-    if (validSamples.length === 0) continue;
-
-    const sBurst = scoreAgainstClassTemplates(fp.burst, validSamples.map(t => t.burst));
-    const sTrans = scoreAgainstClassTemplates(fp.trans, validSamples.map(t => t.trans));
-    const sDelta = scoreAgainstClassTemplates(fp.delta, validSamples.map(t => t.delta || t.trans));
-    const sVowel = scoreAgainstClassTemplates(fp.vowel, validSamples.map(t => t.vowel));
-
-    // Weight Consonant Burst + Transition + Delta at 62% and Vowel at 38%
-    const totalScore = 0.30 * sBurst + 0.17 * sTrans + 0.15 * sDelta + 0.38 * sVowel;
-    if (totalScore > bestScore) {
-      bestScore = totalScore;
-      bestLabel = label;
-    }
-  }
-
-  if (!bestLabel || bestScore < 0.35) return null;
-  return { label: bestLabel, confidence: bestScore };
+  tfModelTrained = false;
+  try {
+    await tf.io.removeModel(TF_MODEL_STORAGE_URL);
+  } catch (e) {}
 }
 
 // ============================================================================
@@ -407,7 +341,6 @@ function handleTurnModeInput(move) {
     return;
   }
 
-  // Always derive beforeColors from true history state so overlapping animations never corrupt the cube
   const beforeColors = recomputeBoardFromHistory();
   const afterColors = applyMoveToMapping(beforeColors, move.faceIdx, move.turns);
   turnModeState.appliedMoves.push(move);
@@ -473,7 +406,6 @@ function redoTurnModeMove() {
   enqueueTurnModeAnimations([{ move: nextMove, dir: 1, beforeColors, afterColors }]);
 }
 
-// Cleanly replace the most recent voice-entered move with the corrected move (zero double-moves!)
 function replaceLastVoiceMoveCleanly(wasBuffered, hadPreviousMove, replacementMove) {
   cancelTurnModeAnim();
   if (wasBuffered) {
