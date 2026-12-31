@@ -1,4 +1,4 @@
-// UI Builder, 16kHz Voice-Activity Capture & Whisper Dual Trainer (Single Syllables + Sequence Drills)
+// UI Builder, 16kHz Voice-Activity Capture & Whisper Dual Trainer (Single Syllables + Coverage-Guided Sequence Drills)
 function ensureTurningModeUI() {
   loadWhisperPersonalProfile();
 
@@ -160,7 +160,7 @@ function ensureTurningModeUI() {
 
         <div id="tm-train-seq-view" class="hidden" style="display:flex; flex-direction:column; gap:8px; background:#18181b; border:1px solid var(--border); border-radius:6px; padding:8px;">
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.74rem; color:var(--muted);">
-            <span>Speak this sequence smoothly (2–3x):</span>
+            <span id="tm-seq-coverage" style="color:var(--good); font-weight:600;">0 / 18 syllables covered</span>
             <select id="tm-seq-len" onchange="generateNewSequenceDrill()" style="background:#121215; color:var(--text); border:1px solid var(--border); border-radius:4px; padding:2px 4px; font-size:0.72rem;">
               <option value="2">2 syllables</option>
               <option value="3" selected>3 syllables</option>
@@ -295,7 +295,7 @@ let isWhisperMicActive = false;
 let isWhisperDecoding = false;
 const whisperPendingClips = [];
 
-let trainerTabMode = 'single'; // 'single' | 'sequence'
+let trainerTabMode = 'single';
 let singleTrainTarget = null;
 let lastSelectedSinglePill = ALL_VOICE_LABELS[0];
 let currentSequenceDrill = ['Ta', 'Ri', 'Bu'];
@@ -330,16 +330,22 @@ function switchWhisperTrainerTab(tab) {
 
 function generateNewSequenceDrill() {
   const len = parseInt(document.getElementById('tm-seq-len')?.value || '3', 10);
+  const counts = whisperProfile.syllableDrillCounts || {};
+
+  const pool = [...TURN_SYLLABLES_ONLY]
+    .map(syl => ({ syl, count: counts[syl] || 0, tie: Math.random() }))
+    .sort((a, b) => (a.count - b.count) || (a.tie - b.tie));
+
   const seq = [];
-  let prevFace = -1;
-  while (seq.length < len) {
-    const faceIdx = Math.floor(Math.random() * 6);
-    if (faceIdx === prevFace) continue;
-    prevFace = faceIdx;
-    const cons = TURN_CONSONANT_ORDER[faceIdx].c;
-    const vow = ['a', 'u', 'i'][Math.floor(Math.random() * 3)];
-    seq.push(cons + vow);
+  let prevCons = '';
+  for (let slot = 0; slot < len; slot++) {
+    let chosenIdx = pool.findIndex(item => item.syl[0] !== prevCons);
+    if (chosenIdx === -1) chosenIdx = 0;
+    const picked = pool.splice(chosenIdx, 1)[0];
+    seq.push(picked.syl);
+    prevCons = picked.syl[0];
   }
+
   currentSequenceDrill = seq;
   sequenceDrillCount = 0;
   updateSequenceDrillUI();
@@ -349,12 +355,25 @@ function updateSequenceDrillUI() {
   const promptEl = document.getElementById('tm-seq-prompt');
   const statusEl = document.getElementById('tm-seq-status');
   const recBtn = document.getElementById('tm-seq-rec-btn');
+  const covEl = document.getElementById('tm-seq-coverage');
+
   if (promptEl) promptEl.textContent = currentSequenceDrill.join(' ');
   if (statusEl) {
     statusEl.textContent = `${sequenceDrillCount} recording${sequenceDrillCount === 1 ? '' : 's'} for this drill`;
   }
   if (recBtn) {
     recBtn.textContent = isSequenceDrillRecording && isWhisperMicActive ? 'Pause Recording' : 'Start Recording';
+  }
+  if (covEl) {
+    const counts = whisperProfile.syllableDrillCounts || {};
+    const covered = TURN_SYLLABLES_ONLY.filter(s => (counts[s] || 0) > 0).length;
+    covEl.textContent = `${covered} / 18 syllables covered`;
+  }
+
+  const clearBtn = document.getElementById('tm-clear-single-btn');
+  if (clearBtn && trainerTabMode === 'sequence') {
+    clearBtn.textContent = 'Clear Drill';
+    clearBtn.disabled = sequenceDrillCount === 0;
   }
 }
 
@@ -382,17 +401,19 @@ function renderWhisperTrainerPills() {
   const grid = document.getElementById('tm-train-grid');
   if (!grid) return;
   grid.innerHTML = ALL_VOICE_LABELS.map(lbl => {
-    const count = (whisperProfile.singleEmbeddings[lbl] || []).length;
+    const embCount = (whisperProfile.singleEmbeddings[lbl] || []).length;
+    const drillCount = (whisperProfile.syllableDrillCounts || {})[lbl] || 0;
+    const totalCount = embCount + drillCount;
     const isRec = singleTrainTarget === lbl && isWhisperMicActive;
     const isSel = lastSelectedSinglePill === lbl;
-    const bg = isRec ? '#0284c7' : (isSel ? '#1e3a5f' : (count > 0 ? '#1e293b' : '#18181b'));
-    const border = isRec ? '#38bdf8' : (isSel ? '#60a5fa' : (count > 0 ? '#0284c7' : 'var(--border)'));
+    const bg = isRec ? '#0284c7' : (isSel ? '#1e3a5f' : (totalCount > 0 ? '#1e293b' : '#18181b'));
+    const border = isRec ? '#38bdf8' : (isSel ? '#60a5fa' : (totalCount > 0 ? '#0284c7' : 'var(--border)'));
     const spanStyle = lbl === 'Go' ? 'grid-column: span 6;' : '';
-    return `<button type="button" onclick="selectWhisperSingleTarget('${lbl}')" style="${spanStyle} padding:5px 2px; border-radius:5px; border:1px solid ${border}; background:${bg}; color:var(--text); font-size:0.78rem; font-weight:700; cursor:pointer;">${lbl} <span style="color:var(--accent); font-weight:400;">(${count})</span></button>`;
+    return `<button type="button" onclick="selectWhisperSingleTarget('${lbl}')" style="${spanStyle} padding:5px 2px; border-radius:5px; border:1px solid ${border}; background:${bg}; color:var(--text); font-size:0.78rem; font-weight:700; cursor:pointer;">${lbl} <span style="color:var(--accent); font-weight:400;">(${totalCount})</span></button>`;
   }).join('');
 
   const singleBtn = document.getElementById('tm-clear-single-btn');
-  if (singleBtn) {
+  if (singleBtn && trainerTabMode === 'single') {
     const activeLbl = singleTrainTarget || lastSelectedSinglePill || ALL_VOICE_LABELS[0];
     const activeCount = (whisperProfile.singleEmbeddings[activeLbl] || []).length;
     singleBtn.textContent = `Clear ${activeLbl}`;
@@ -451,17 +472,33 @@ async function selectWhisperSingleTarget(lbl) {
 }
 
 function clearSelectedWhisperTraining() {
+  const fb = document.getElementById('tm-feedback');
+  if (trainerTabMode === 'sequence') {
+    forgetWhisperSequenceMapping(currentSequenceDrill, sequenceDrillCount);
+    sequenceDrillCount = 0;
+    updateSequenceDrillUI();
+    renderWhisperTrainerPills();
+    if (fb) {
+      fb.style.color = 'var(--accent)';
+      fb.textContent = `Cleared recordings for "${currentSequenceDrill.join(' ')}".`;
+    }
+    return;
+  }
+
   const lbl = singleTrainTarget || lastSelectedSinglePill || ALL_VOICE_LABELS[0];
   delete whisperProfile.singleEmbeddings[lbl];
   saveWhisperPersonalProfile();
   renderWhisperTrainerPills();
-  const fb = document.getElementById('tm-feedback');
-  if (fb) { fb.style.color = 'var(--accent)'; fb.textContent = `Cleared "${lbl}" calibration samples.`; }
+  if (fb) {
+    fb.style.color = 'var(--accent)';
+    fb.textContent = `Cleared "${lbl}" calibration samples.`;
+  }
 }
 
 function clearAllWhisperTraining() {
   singleTrainTarget = null;
   isSequenceDrillRecording = false;
+  sequenceDrillCount = 0;
   if (isWhisperMicActive) stopWhisperMic();
   resetWhisperPersonalProfile();
   renderWhisperTrainerPills();
@@ -481,9 +518,7 @@ function applyQuickVoiceCorrection(correctLabel) {
     renderWhisperTrainerPills();
   }
 
-  // Undo any wrong move(s) from the previous voice utterance and apply the corrected syllable
   cancelTurnModeAnim();
-  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
   if (lastLiveWasBuffered) {
     for (let i = 0; i < lastLiveAddedCount; i++) {
       if (turnModeState.bufferedMoves.length > 0) turnModeState.bufferedMoves.pop();
@@ -590,7 +625,6 @@ async function processWhisperClipQueue() {
 
       const visibleText = text.replace(/\[[^\]]*\]|\([^)]*\)/g, '').trim();
 
-      // Mode A: Single-Syllable Training active
       if (singleTrainTarget) {
         if (embedding) {
           if (!whisperProfile.singleEmbeddings[singleTrainTarget]) {
@@ -621,13 +655,11 @@ async function processWhisperClipQueue() {
         continue;
       }
 
-      // Mode B: Sequence Drill Training active
       if (isSequenceDrillRecording) {
-        if (visibleText) {
-          teachWhisperPhraseMapping(visibleText, currentSequenceDrill);
-        }
+        recordSequenceDrillCompletion(currentSequenceDrill, visibleText);
         sequenceDrillCount++;
         updateSequenceDrillUI();
+        renderWhisperTrainerPills();
         if (fb) {
           fb.style.color = 'var(--good)';
           fb.textContent = `Learned "${visibleText || '(audio)'}" → ${currentSequenceDrill.join(' ')}`;
@@ -635,7 +667,6 @@ async function processWhisperClipQueue() {
         continue;
       }
 
-      // Mode C: Live Execution
       const actions = resolveUtteranceWithPersonalWhisper(visibleText, embedding);
       if (actions.length === 0) {
         if (visibleText && fb) {
