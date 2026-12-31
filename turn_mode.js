@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Local Whisper Tiny ASR, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Local Whisper ASR + Phonetic CV Decoder, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -81,10 +81,11 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
-// Multi-Syllable Phonetic CV Decoder for Whisper Transcripts
+// High-Precision English-to-CV Syllable Phonetic Decoder for Whisper
 // ============================================================================
 function parseWhisperSyllableOutput(transcript) {
   if (!transcript) return [];
+  // Strip Whisper bracketed non-speech tags like [BLANK_AUDIO], (music), etc.
   const noTags = transcript.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ');
   const words = noTags.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
   const parsed = [];
@@ -104,39 +105,65 @@ function parseWhisperSyllableOutput(transcript) {
     return null;
   }
 
+  // Map English vowel clusters accurately to CV vowels:
+  // 'u' = long /uː/ ("oo", "ew", "ue", "ui", final "o" like "to"/"do")
+  // 'i' = long /iː/ or /ɪ/ ("ee", "ea", "ie", "i", "y")
+  // 'a' = open /ɑː/, /ʌ/ ("uh"), /ɔː/, /ʊ/ ("good"), /æ/
   function mapVowel(vStr, isFinalSyllable) {
     if (/^(oo|ou|ew|ue|ui)/.test(vStr)) return 'u';
     if (vStr === 'o' && isFinalSyllable) return 'u';
-    if (/^u/.test(vStr)) return 'u';
     if (/^(ee|ea|ei|ie|y|i)/.test(vStr)) return 'i';
     if (vStr === 'e' && !isFinalSyllable) return 'i';
     return 'a';
   }
 
+  // Exact phonetic mappings for how Whisper spells each CV syllable in English words
   const wordOverrides = {
+    // T-row: Ta (tah/tuh), Tu (too), Ti (tea)
     the: ['Ta'], a: ['Ta'], uh: ['Ta'], ah: ['Ta'], ta: ['Ta'], tah: ['Ta'], tuh: ['Ta'],
-    to: ['Tu'], too: ['Tu'], two: ['Tu'], tu: ['Tu'], through: ['Tu'], true: ['Tu'],
-    tea: ['Ti'], tee: ['Ti'], t: ['Ti'], ti: ['Ti'],
-    are: ['Ra'], our: ['Ra'], raw: ['Ra'], ra: ['Ra'], rah: ['Ra'], ruh: ['Ra'], run: ['Ra'],
-    rue: ['Ru'], ru: ['Ru'], room: ['Ru'], rude: ['Ru'], roof: ['Ru'], root: ['Ru'],
-    re: ['Ri'], ri: ['Ri'], read: ['Ri'], reed: ['Ri'], real: ['Ri'], reach: ['Ri'],
-    bar: ['Ba'], bah: ['Ba'], ba: ['Ba'], buh: ['Ba'], but: ['Ba'], bug: ['Ba'], bus: ['Ba'],
-    boo: ['Bu'], bu: ['Bu'], boom: ['Bu'], boot: ['Bu'], book: ['Bu'], blue: ['Bu'],
-    be: ['Bi'], bee: ['Bi'], b: ['Bi'], bi: ['Bi'], beat: ['Bi'], bean: ['Bi'],
+    tub: ['Ta'], tug: ['Ta'], touch: ['Ta'], tough: ['Ta'], ton: ['Ta'], top: ['Ta'],
+    to: ['Tu'], too: ['Tu'], two: ['Tu'], tu: ['Tu'], through: ['Tu'], true: ['Tu'], tube: ['Tu'], tune: ['Tu'],
+    tea: ['Ti'], tee: ['Ti'], t: ['Ti'], ti: ['Ti'], team: ['Ti'], teen: ['Ti'], teeth: ['Ti'],
+
+    // R-row: Ra (rah/ruh), Ru (roo), Ri (ree)
+    are: ['Ra'], our: ['Ra'], raw: ['Ra'], ra: ['Ra'], rah: ['Ra'], ruh: ['Ra'],
+    run: ['Ra'], rub: ['Ra'], rug: ['Ra'], rough: ['Ra'], rock: ['Ra'], rod: ['Ra'],
+    rue: ['Ru'], ru: ['Ru'], roo: ['Ru'], room: ['Ru'], rude: ['Ru'], roof: ['Ru'], root: ['Ru'],
+    re: ['Ri'], ri: ['Ri'], ree: ['Ri'], read: ['Ri'], reed: ['Ri'], real: ['Ri'], reach: ['Ri'],
+
+    // B-row: Ba (bah/buh), Bu (boo), Bi (bee)
+    bar: ['Ba'], bah: ['Ba'], ba: ['Ba'], buh: ['Ba'],
+    but: ['Ba'], bug: ['Ba'], bus: ['Ba'], bud: ['Ba'], buck: ['Ba'], box: ['Ba'], bob: ['Ba'],
+    boo: ['Bu'], bu: ['Bu'], boom: ['Bu'], boot: ['Bu'], blue: ['Bu'], blew: ['Bu'],
+    be: ['Bi'], bee: ['Bi'], b: ['Bi'], bi: ['Bi'], beat: ['Bi'], bean: ['Bi'], beach: ['Bi'],
+
+    // G-row (hard G): Ga (gah/guh), Gu (goo), Gi (ghee/gear)
+    got: ['Ga'], ga: ['Ga'], gah: ['Ga'], guh: ['Ga'], good: ['Ga'],
+    gum: ['Ga'], gun: ['Ga'], gut: ['Ga'], guy: ['Ga'], god: ['Ga'], golf: ['Ga'],
+    goo: ['Gu'], gu: ['Gu'], goop: ['Gu'], goof: ['Gu'], goose: ['Gu'],
+    ghee: ['Gi'], gi: ['Gi'], gui: ['Gi'], geek: ['Gi'], gear: ['Gi'], geese: ['Gi'], give: ['Gi'], key: ['Gi'], ki: ['Gi'],
+
+    // J-row (soft J/G): Ja (jah/juh), Ju (joo), Ji (jee/G)
+    ja: ['Ja'], jah: ['Ja'], juh: ['Ja'], job: ['Ja'], jar: ['Ja'], jaw: ['Ja'], jog: ['Ja'], john: ['Ja'],
+    jeff: ['Ja'], just: ['Ja'], judge: ['Ja'], jug: ['Ja'], jump: ['Ja'], junk: ['Ja'],
+    jew: ['Ju'], ju: ['Ju'], joo: ['Ju'], june: ['Ju'], juice: ['Ju'], jute: ['Ju'], you: ['Ju'],
+    jee: ['Ji'], ji: ['Ji'], g: ['Ji'], gee: ['Ji'], jeep: ['Ji'], jean: ['Ji'], gene: ['Ji'],
+
+    // L-row: La (lah/luh), Lu (loo), Li (lee)
+    la: ['La'], lah: ['La'], luh: ['La'], law: ['La'], lot: ['La'], lock: ['La'], log: ['La'],
+    love: ['La'], luck: ['La'], lug: ['La'], lump: ['La'], lunch: ['La'],
+    lou: ['Lu'], lu: ['Lu'], loo: ['Lu'], lieu: ['Lu'], loop: ['Lu'], luke: ['Lu'], loose: ['Lu'],
+    lee: ['Li'], li: ['Li'], lea: ['Li'], lead: ['Li'], leave: ['Li'], leaf: ['Li'], leap: ['Li'],
+
+    // Command word
     go: ['Go'],
-    goo: ['Gu'], gu: ['Gu'], good: ['Gu'], goop: ['Gu'],
-    got: ['Ga'], ga: ['Ga'], gah: ['Ga'], guh: ['Ga'], gum: ['Ga'], gun: ['Ga'], guy: ['Ga'],
-    gee: ['Gi'], gi: ['Gi'], geek: ['Gi'], gear: ['Gi'], give: ['Gi'], key: ['Gi'],
-    ja: ['Ja'], jah: ['Ja'], juh: ['Ja'], jeff: ['Ja'], just: ['Ja'], judge: ['Ja'], jug: ['Ja'], jump: ['Ja'], jar: ['Ja'], jaw: ['Ja'],
-    jew: ['Ju'], ju: ['Ju'], joo: ['Ju'], june: ['Ju'], juice: ['Ju'], you: ['Ju'],
-    jeep: ['Ji'], ji: ['Ji'], jean: ['Ji'], g: ['Ji'],
-    la: ['La'], lah: ['La'], luh: ['La'], law: ['La'], lot: ['La'], love: ['La'], luck: ['La'],
-    lou: ['Lu'], lu: ['Lu'], loo: ['Lu'], lieu: ['Lu'], loop: ['Lu'], look: ['Lu'], luke: ['Lu'],
-    lee: ['Li'], li: ['Li'], lea: ['Li'], lead: ['Li'], leave: ['Li'], lip: ['Li'],
+
+    // Common 2-syllable merged words Whisper produces on rapid bursts
     taboo: ['Ta', 'Bu'], tarry: ['Ta', 'Ri'], terry: ['Ta', 'Ri'], tully: ['Ta', 'Li'],
     ruby: ['Ru', 'Bi'], rudy: ['Ru', 'Di'], riley: ['Ri', 'Li'],
     bally: ['Ba', 'Li'], billy: ['Bi', 'Li'], bully: ['Bu', 'Li'],
-    jolly: ['Ja', 'Li'], julie: ['Ju', 'Li'], gally: ['Ga', 'Li'], gully: ['Ga', 'Li']
+    jolly: ['Ja', 'Li'], julie: ['Ju', 'Li'], gally: ['Ga', 'Li'], gully: ['Ga', 'Li'],
+    jiga: ['Ji', 'Ga'], giga: ['Gi', 'Ga'], riga: ['Ri', 'Ga'], ragi: ['Ra', 'Gi']
   };
 
   for (const w of words) {
@@ -150,6 +177,7 @@ function parseWhisperSyllableOutput(transcript) {
       continue;
     }
 
+    // Fallback CV chunker for multi-syllable merged words (e.g., "ragiriga" -> Ra Gi Ri Ga)
     const chunkRegex = /(th|wr|gh|ch|[trbgjldkc])([aeiouy]+)/g;
     const chunks = [];
     let match;
@@ -160,8 +188,13 @@ function parseWhisperSyllableOutput(transcript) {
     if (chunks.length > 0) {
       for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
         const ch = chunks[cIdx];
-        const cons = mapConsonant(ch.onset);
+        // Soft 'g' before 'e'/'i'/'y' in English words (like "gee", "geese" handled above, "giraffe" -> Ji)
+        let cons = mapConsonant(ch.onset);
+        if (ch.onset === 'g' && /^[eiy]/.test(ch.vowels) && !/^ge[ea]/.test(w)) {
+          cons = 'J';
+        }
         if (!cons) continue;
+        // Skip silent trailing 'e'
         if (cIdx > 0 && cIdx === chunks.length - 1 && ch.vowels === 'e' && w.endsWith('e') && chunks[cIdx - 1].vowels !== 'e') {
           continue;
         }
@@ -175,25 +208,32 @@ function parseWhisperSyllableOutput(transcript) {
 }
 
 // ============================================================================
-// Local Whisper Tiny (@huggingface/transformers) Pipeline Loader & Transcriber
+// Local Whisper (@huggingface/transformers) Pipeline Loader & Transcriber
 // ============================================================================
 const TRANSFORMERS_ESM_URL = [
   'https:', '//', 'cdn.', 'jsdelivr', '.net', '/npm/@huggingface/transformers@3.4.0/dist/transformers.min.js'
 ].join('');
 
 let whisperTranscriber = null;
+let whisperLoadedModelId = null;
 let whisperLoadPromise = null;
 let whisperPromptTokenIds = null;
 
+function getSelectedWhisperModelId() {
+  return document.getElementById('tm-whisper-model')?.value || 'Xenova/whisper-tiny.en';
+}
+
 async function ensureWhisperTinyReady() {
-  if (whisperTranscriber) return whisperTranscriber;
+  const targetModelId = getSelectedWhisperModelId();
+  if (whisperTranscriber && whisperLoadedModelId === targetModelId) return whisperTranscriber;
   if (whisperLoadPromise) return whisperLoadPromise;
 
   whisperLoadPromise = (async () => {
     const fb = document.getElementById('tm-feedback');
+    const shortName = targetModelId.includes('base') ? 'Whisper Base (~55MB)' : 'Whisper Tiny (~40MB)';
     if (fb) {
       fb.style.color = 'var(--muted)';
-      fb.textContent = 'Downloading Local Whisper Tiny (~40MB, cached after first load)...';
+      fb.textContent = `Loading ${shortName} (cached after first download)...`;
     }
 
     const transformers = await import(TRANSFORMERS_ESM_URL);
@@ -204,7 +244,7 @@ async function ensureWhisperTinyReady() {
 
     whisperTranscriber = await transformers.pipeline(
       'automatic-speech-recognition',
-      'Xenova/whisper-tiny.en',
+      targetModelId,
       {
         dtype: 'q8',
         device: 'wasm',
@@ -212,14 +252,15 @@ async function ensureWhisperTinyReady() {
           if (!fb || !info) return;
           if (info.status === 'progress' && typeof info.progress === 'number') {
             fb.style.color = 'var(--muted)';
-            fb.textContent = `Downloading Whisper Tiny: ${Math.round(info.progress)}%...`;
+            fb.textContent = `Downloading ${shortName}: ${Math.round(info.progress)}%...`;
           } else if (info.status === 'ready') {
             fb.style.color = 'var(--muted)';
-            fb.textContent = 'Initializing Whisper Tiny weights...';
+            fb.textContent = `Initializing ${shortName}...`;
           }
         }
       }
     );
+    whisperLoadedModelId = targetModelId;
 
     try {
       if (whisperTranscriber.tokenizer && typeof whisperTranscriber.tokenizer.get_prompt_ids === 'function') {
@@ -233,13 +274,15 @@ async function ensureWhisperTinyReady() {
 
     if (fb) {
       fb.style.color = 'var(--good)';
-      fb.textContent = 'Whisper Tiny ready! Tap Mic to speak single turns or rapid bursts.';
+      fb.textContent = `${shortName} ready! Tap Mic to speak single turns or rapid bursts.`;
     }
     return whisperTranscriber;
   })();
 
   try {
-    return await whisperLoadPromise;
+    const res = await whisperLoadPromise;
+    whisperLoadPromise = null;
+    return res;
   } catch (err) {
     whisperLoadPromise = null;
     const fb = document.getElementById('tm-feedback');
@@ -253,7 +296,6 @@ async function ensureWhisperTinyReady() {
 
 async function transcribeFloat32AudioWithWhisper(audio16k) {
   const pipe = await ensureWhisperTinyReady();
-  // English-only .en models must NOT pass language or task options
   const opts = {
     chunk_length_s: 10,
     stride_length_s: 2,
