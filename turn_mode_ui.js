@@ -1,4 +1,4 @@
-// UI Builder, Voice Listener, and Live State Renderer for Turning Mode
+// UI Builder, Closed-Set Voice Listener, and Live State Renderer for Turning Mode
 function ensureTurningModeUI() {
   const modeSel = document.getElementById('quiz-mode');
   if (modeSel && ![...modeSel.options].some(o => o.value === 'turn')) {
@@ -98,7 +98,6 @@ function ensureTurningModeUI() {
     displayGroup.parentNode.insertBefore(tGroup, displayGroup.nextSibling);
   }
 
-  // Main interactive deck below canvas
   const canvasEl = document.getElementById('cubeCanvas');
   if (canvasEl && !document.getElementById('tm-workspace')) {
     const ws = document.createElement('div');
@@ -106,7 +105,6 @@ function ensureTurningModeUI() {
     ws.className = 'hidden';
     ws.style.cssText = 'width: 100%; max-width: 400px; margin: 6px auto 12px auto; display: flex; flex-direction: column; gap: 8px;';
 
-    // Build 3x6 button matrix: rows a (top), u (middle), i (bottom); cols T R B G J L
     const rows = ['a', 'u', 'i'];
     const gridHtml = rows.map(v => {
       const btns = TURN_CONSONANT_ORDER.map(({ c, name }) => {
@@ -232,15 +230,15 @@ function updateTurningModeUI() {
   }
 }
 
-// Continuous Voice Recognition for Turning Mode
+// Continuous Voice Recognition for Turning Mode (Closed-Set Classifier)
 let tmRecognition = null;
 let tmListening = false;
 let tmWantListening = false;
-let tmConsumedFinalWords = {};
-let tmAppliedInterimCount = {};
+let tmAppliedCountByResult = {};
 
 function toggleTurnModeVoice() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const SGL = window.SpeechGrammarList || window.webkitSpeechGrammarList;
   const fb = document.getElementById('tm-feedback');
   if (!SR) {
     if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = 'Voice input not supported in this browser.'; }
@@ -251,15 +249,21 @@ function toggleTurnModeVoice() {
     tmRecognition = new SR();
     tmRecognition.lang = 'en-US';
     tmRecognition.interimResults = true;
-    tmRecognition.maxAlternatives = 5;
+    tmRecognition.maxAlternatives = 1;
+
+    if (SGL) {
+      const grammar = '#JSGF V1.0; grammar turns; public <turn> = ta | tu | ti | ra | ru | ri | ba | bu | bi | ga | gu | gi | ja | ju | ji | la | lu | li | undo | redo | go ;';
+      const list = new SGL();
+      list.addFromString(grammar, 1);
+      tmRecognition.grammars = list;
+    }
 
     tmRecognition.onstart = () => {
       tmListening = true;
-      tmConsumedFinalWords = {};
-      tmAppliedInterimCount = {};
+      tmAppliedCountByResult = {};
       const btn = document.getElementById('tm-mic-btn');
       if (btn) { btn.classList.add('listening'); btn.textContent = 'Stop'; }
-      if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Listening for turns (e.g., tah, ree, boo)...'; }
+      if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Listening (closed-set turns + undo/redo/go)...'; }
     };
 
     tmRecognition.onend = () => {
@@ -277,38 +281,37 @@ function toggleTurnModeVoice() {
 
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
-        const primaryText = res[0].transcript.trim();
-        if (fb && primaryText) {
-          fb.style.color = 'var(--muted)';
-          fb.textContent = `Heard: "${primaryText}"`;
-        }
+        const transcript = res[0].transcript.trim();
+        const rawWords = transcript.split(/\s+/).filter(Boolean);
+        const alreadyDone = tmAppliedCountByResult[i] || 0;
 
-        // Check all alternatives for recognized actions
-        let bestActions = [];
-        for (let alt = 0; alt < res.length; alt++) {
-          const altWords = res[alt].transcript.trim().split(/\s+/).filter(Boolean);
-          const alreadyDone = tmAppliedInterimCount[i] || 0;
-          if (altWords.length <= alreadyDone) continue;
-          const sliceText = altWords.slice(alreadyDone).join(' ');
-          const actions = parseSpokenTurnSyllables(sliceText);
-          if (actions.length > bestActions.length) {
-            bestActions = actions;
-          }
-        }
+        if (rawWords.length > alreadyDone) {
+          const newWords = rawWords.slice(alreadyDone).join(' ');
+          const actions = parseSpokenTurnSyllables(newWords);
+          tmAppliedCountByResult[i] = rawWords.length;
 
-        if (bestActions.length > 0) {
-          const wordCount = primaryText.split(/\s+/).filter(Boolean).length;
-          tmAppliedInterimCount[i] = wordCount;
-          for (const act of bestActions) {
+          const mappedLabels = [];
+          for (const act of actions) {
             if (act.move) {
               handleTurnModeInput(act.move);
+              mappedLabels.push(moveToSyllable(act.move));
             } else if (act.command === 'undo' && execMode === 'immediate') {
               undoTurnModeMove();
+              mappedLabels.push('Undo');
             } else if (act.command === 'redo' && execMode === 'immediate') {
               redoTurnModeMove();
+              mappedLabels.push('Redo');
             } else if (act.command === 'go' && execMode === 'buffered') {
               applyBufferedTurns();
+              mappedLabels.push('Go');
             }
+          }
+
+          if (fb && transcript) {
+            fb.style.color = 'var(--accent)';
+            fb.textContent = mappedLabels.length > 0
+              ? `Heard "${transcript}" → ${mappedLabels.join(' ')}`
+              : `Heard "${transcript}"`;
           }
         }
       }
@@ -323,4 +326,3 @@ function toggleTurnModeVoice() {
     try { tmRecognition.start(); } catch (e) {}
   }
 }
-
