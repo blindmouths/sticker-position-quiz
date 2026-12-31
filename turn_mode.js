@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Consonant+Vowel Acoustic Classifier, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, 2-Stage Vowel->Consonant Classifier, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -81,9 +81,9 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
-// Separated Consonant-Onset + Vowel-Formant Acoustic Classifier (v3)
+// 2-Stage Hierarchical Vowel -> Consonant Acoustic Classifier (v4)
 // ============================================================================
-const VOICE_PROFILE_KEY = 'rubiks_prime_acoustic_profile_v3';
+const VOICE_PROFILE_KEY = 'rubiks_prime_acoustic_profile_v4';
 let acousticTemplates = {};
 
 function loadAcousticTemplates() {
@@ -106,50 +106,56 @@ function clearAcousticTemplates() {
   try { localStorage.removeItem(VOICE_PROFILE_KEY); } catch (e) {}
 }
 
-// Compute a zero-mean, L2-normalized log-spectral vector across a slice of frames
-function computeNormalizedSpectrum(frameSlice) {
+function computeNormalizedSpectrum(frameSlice, useDelta = false) {
   const numBands = 28;
-  const logVec = new Array(numBands).fill(0);
-  for (const frame of frameSlice) {
-    for (let b = 0; b < numBands; b++) {
-      logVec[b] += Math.log1p(frame[b]);
+  const vec = new Array(numBands).fill(0);
+
+  if (useDelta && frameSlice.length >= 2) {
+    // Frame-to-frame spectral change highlights fast consonant transitions (T, R, B, G, J, L)
+    for (let i = 1; i < frameSlice.length; i++) {
+      for (let b = 0; b < numBands; b++) {
+        vec[b] += Math.log1p(frameSlice[i][b]) - Math.log1p(frameSlice[i - 1][b]);
+      }
     }
+    const n = frameSlice.length - 1;
+    for (let b = 0; b < numBands; b++) vec[b] /= n;
+  } else {
+    for (const frame of frameSlice) {
+      for (let b = 0; b < numBands; b++) {
+        vec[b] += Math.log1p(frame[b]);
+      }
+    }
+    const n = frameSlice.length || 1;
+    let mean = 0;
+    for (let b = 0; b < numBands; b++) {
+      vec[b] /= n;
+      mean += vec[b];
+    }
+    mean /= numBands;
+    for (let b = 0; b < numBands; b++) vec[b] -= mean;
   }
-  const n = frameSlice.length || 1;
-  let mean = 0;
-  for (let b = 0; b < numBands; b++) {
-    logVec[b] /= n;
-    mean += logVec[b];
-  }
-  mean /= numBands;
 
   let norm = 0;
-  for (let b = 0; b < numBands; b++) {
-    logVec[b] -= mean;
-    norm += logVec[b] * logVec[b];
-  }
+  for (let b = 0; b < numBands; b++) norm += vec[b] * vec[b];
   norm = Math.sqrt(norm) || 1;
-  for (let b = 0; b < numBands; b++) {
-    logVec[b] /= norm;
-  }
-  return logVec;
+  for (let b = 0; b < numBands; b++) vec[b] /= norm;
+  return vec;
 }
 
-// Separate each utterance into:
-// 1) Consonant Burst (first 3 frames at onset)
-// 2) Consonant-to-Vowel Transition (next 3 frames)
-// 3) Vowel Core (remaining middle/steady-state frames)
+// Extract 4 distinct phonetic descriptors:
+// - burst: consonant release (first 3 frames)
+// - trans: consonant-to-vowel formant glide (frames 1..5)
+// - delta: frame-to-frame spectral velocity across onset (separates plosives T/B/G/J from glides R/L)
+// - vowel: steady-state vowel core (middle-to-end frames)
 function extractSyllableFingerprint(rawFrames) {
   if (!rawFrames || rawFrames.length < 7) return null;
 
-  // Find exact onset frame where band energy exceeds 25% of peak
   const energies = rawFrames.map(f => f.reduce((s, v) => s + v, 0));
   const peak = Math.max(...energies);
-  if (peak < 25) return null; // Reject faint background clicks
+  if (peak < 25) return null;
 
   let onsetIdx = 0;
-  while (onsetIdx < rawFrames.length - 5 && energies[onsetIdx] < peak * 0.25) onsetIdx++;
-  // Step back 1 frame (~16ms) to catch initial plosive/fricative burst
+  while (onsetIdx < rawFrames.length - 5 && energies[onsetIdx] < peak * 0.22) onsetIdx++;
   const start = Math.max(0, onsetIdx - 1);
 
   let end = rawFrames.length - 1;
@@ -159,14 +165,15 @@ function extractSyllableFingerprint(rawFrames) {
   if (active.length < 6) return null;
 
   const burstFrames = active.slice(0, 3);
-  const transFrames = active.slice(2, Math.min(active.length, 6));
-  const vowelStart = Math.min(active.length - 2, Math.max(3, Math.floor(active.length * 0.35)));
+  const transFrames = active.slice(1, Math.min(active.length, 6));
+  const vowelStart = Math.min(active.length - 2, Math.max(3, Math.floor(active.length * 0.38)));
   const vowelFrames = active.slice(vowelStart);
 
   return {
-    burst: computeNormalizedSpectrum(burstFrames),
-    trans: computeNormalizedSpectrum(transFrames),
-    vowel: computeNormalizedSpectrum(vowelFrames)
+    burst: computeNormalizedSpectrum(burstFrames, false),
+    trans: computeNormalizedSpectrum(transFrames, false),
+    delta: computeNormalizedSpectrum(transFrames, true),
+    vowel: computeNormalizedSpectrum(vowelFrames, false)
   };
 }
 
@@ -177,38 +184,72 @@ function dotVec(a, b) {
   return sum;
 }
 
-function compareFingerprints(fpA, fpB) {
-  if (!fpA || !fpB || !fpA.burst || !fpB.burst) return -1;
-  // Weight 45% Consonant Onset + 25% Transition + 30% Vowel Core
-  const sBurst = dotVec(fpA.burst, fpB.burst);
-  const sTrans = dotVec(fpA.trans, fpB.trans);
-  const sVowel = dotVec(fpA.vowel, fpB.vowel);
-  return 0.45 * sBurst + 0.25 * sTrans + 0.30 * sVowel;
+function getVowelGroup(label) {
+  if (label === 'Go') return 'go';
+  return label.slice(1); // 'a', 'u', or 'i'
 }
 
+// 2-Stage Hierarchical Classifier:
+// Stage 1 picks the winning vowel group ('a', 'u', 'i', or 'Go') using steady-state vowel formants
+// Stage 2 picks the winning consonant within that vowel group using onset burst + transition + spectral delta
 function classifySyllableFingerprint(fp) {
-  if (!fp) return null;
+  if (!fp || !fp.vowel || !fp.burst) return null;
+
+  const trainedEntries = Object.entries(acousticTemplates).filter(([, arr]) => Array.isArray(arr) && arr.length > 0);
+  if (trainedEntries.length === 0) return null;
+
+  // Stage 1: Score each vowel group ('a', 'u', 'i', 'go')
+  const groupBestVowel = {};
+  for (const [label, samples] of trainedEntries) {
+    const grp = getVowelGroup(label);
+    for (const tmpl of samples) {
+      if (!tmpl.vowel) continue;
+      const vScore = dotVec(fp.vowel, tmpl.vowel);
+      if (groupBestVowel[grp] === undefined || vScore > groupBestVowel[grp]) {
+        groupBestVowel[grp] = vScore;
+      }
+    }
+  }
+
+  let winningGroup = null;
+  let bestVowelScore = -Infinity;
+  for (const [grp, score] of Object.entries(groupBestVowel)) {
+    if (score > bestVowelScore) {
+      bestVowelScore = score;
+      winningGroup = grp;
+    }
+  }
+
+  if (!winningGroup || bestVowelScore < 0.62) return null;
+  if (winningGroup === 'go') {
+    return { label: 'Go', confidence: bestVowelScore, vowelScore: bestVowelScore };
+  }
+
+  // Stage 2: Among trained syllables in winningGroup, find the best consonant match
   let bestLabel = null;
-  let bestScore = -Infinity;
-  let secondScore = -Infinity;
+  let bestConsScore = -Infinity;
 
-  for (const [label, samples] of Object.entries(acousticTemplates)) {
-    if (!Array.isArray(samples) || samples.length === 0) continue;
-    const scores = samples.map(tmpl => compareFingerprints(fp, tmpl)).sort((a, b) => b - a);
-    const labelScore = scores.length >= 2 ? (scores[0] * 0.7 + scores[1] * 0.3) : scores[0];
+  for (const [label, samples] of trainedEntries) {
+    if (getVowelGroup(label) !== winningGroup) continue;
+    const cScores = samples.map(tmpl => {
+      const sBurst = dotVec(fp.burst, tmpl.burst);
+      const sTrans = dotVec(fp.trans, tmpl.trans);
+      const sDelta = tmpl.delta ? dotVec(fp.delta, tmpl.delta) : sTrans;
+      return 0.45 * sBurst + 0.30 * sTrans + 0.25 * sDelta;
+    }).sort((a, b) => b - a);
 
-    if (labelScore > bestScore) {
-      secondScore = bestScore;
-      bestScore = labelScore;
+    const groupLabelScore = cScores.length >= 2 ? (cScores[0] * 0.7 + cScores[1] * 0.3) : cScores[0];
+    if (groupLabelScore > bestConsScore) {
+      bestConsScore = groupLabelScore;
       bestLabel = label;
-    } else if (labelScore > secondScore) {
-      secondScore = labelScore;
     }
   }
 
   if (!bestLabel) return null;
-  const margin = secondScore === -Infinity ? 1 : (bestScore - secondScore);
-  return { label: bestLabel, confidence: bestScore, margin };
+  const combinedConfidence = 0.5 * bestVowelScore + 0.5 * bestConsScore;
+  if (combinedConfidence < 0.60) return null;
+
+  return { label: bestLabel, confidence: combinedConfidence, vowelScore: bestVowelScore };
 }
 
 // ============================================================================
