@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Onset-Aligned 2D Spectrogram CNN, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Local Whisper Tiny ASR, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -81,282 +81,192 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
-// Onset-Aligned 2D Spectrogram Convolutional Neural Network (TensorFlow.js)
+// Multi-Syllable Phonetic CV Decoder for Whisper Transcripts
 // ============================================================================
-const CNN_MODEL_URL = 'indexeddb://rubiks-onset-cnn-v1';
-const CNN_SAMPLES_KEY = 'rubiks_onset_cnn_samples_v1';
-const NPM_CDN_PREFIX = ['https:', '//', 'cdn.', 'jsdelivr', '.net', '/npm/'].join('');
-const TFJS_CDN_URL = NPM_CDN_PREFIX + '@tensorflow/tfjs@4.22.0/dist/tf.min.js';
+function parseWhisperSyllableOutput(transcript) {
+  if (!transcript) return [];
+  // Strip Whisper bracketed non-speech tags like [BLANK_AUDIO], (music), etc.
+  const noTags = transcript.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ');
+  const words = noTags.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+  const parsed = [];
 
-const SPEC_TIME_STEPS = 24;
-const SPEC_FREQ_BINS = 32;
-
-let cnnModel = null;
-let cnnSamples = {};
-let tfLoadPromise = null;
-
-function loadExternalScriptOnce(src) {
-  return new Promise((resolve, reject) => {
-    if ([...document.scripts].some(s => s.src === src && s.dataset.loaded === '1')) {
-      resolve();
-      return;
-    }
-    const s = document.createElement('script');
-    s.src = src;
-    s.async = true;
-    s.onload = () => {
-      s.dataset.loaded = '1';
-      resolve();
-    };
-    s.onerror = () => reject(new Error('Failed to download ' + src));
-    document.head.appendChild(s);
-  });
-}
-
-function loadSavedCnnSamples() {
-  try {
-    const raw = localStorage.getItem(CNN_SAMPLES_KEY);
-    if (raw) cnnSamples = JSON.parse(raw) || {};
-  } catch (e) {
-    cnnSamples = {};
+  function pushSyllable(syl) {
+    const moves = parseMoveNotationString(syl);
+    if (moves.length > 0) parsed.push({ move: moves[0], label: syl });
   }
-}
 
-function saveCnnSamplesToStorage() {
-  try {
-    localStorage.setItem(CNN_SAMPLES_KEY, JSON.stringify(cnnSamples));
-  } catch (e) {}
-}
+  function mapConsonant(onset) {
+    if (/^(th|t|d)/.test(onset)) return 'T';
+    if (/^(wr|r)/.test(onset)) return 'R';
+    if (/^b/.test(onset)) return 'B';
+    if (/^(gh|g|k|c)/.test(onset)) return 'G';
+    if (/^(ch|j)/.test(onset)) return 'J';
+    if (/^l/.test(onset)) return 'L';
+    return null;
+  }
 
-async function ensureOnsetCnnReady() {
-  loadSavedCnnSamples();
-  if (window.tf && cnnModel) return cnnModel;
-  if (tfLoadPromise) return tfLoadPromise;
+  function mapVowel(vStr, isFinalSyllable) {
+    if (/^(oo|ou|ew|ue|ui)/.test(vStr)) return 'u';
+    if (vStr === 'o' && isFinalSyllable) return 'u';
+    if (/^u/.test(vStr)) return 'u';
+    if (/^(ee|ea|ei|ie|y|i)/.test(vStr)) return 'i';
+    if (vStr === 'e' && !isFinalSyllable) return 'i';
+    return 'a';
+  }
 
-  tfLoadPromise = (async () => {
-    const fb = document.getElementById('tm-feedback');
-    if (fb && !window.tf) {
-      fb.style.color = 'var(--muted)';
-      fb.textContent = 'Downloading TensorFlow.js neural engine...';
+  const wordOverrides = {
+    the: ['Ta'], a: ['Ta'], uh: ['Ta'], ah: ['Ta'], ta: ['Ta'], tah: ['Ta'], tuh: ['Ta'],
+    to: ['Tu'], too: ['Tu'], two: ['Tu'], tu: ['Tu'], through: ['Tu'], true: ['Tu'],
+    tea: ['Ti'], tee: ['Ti'], t: ['Ti'], ti: ['Ti'],
+    are: ['Ra'], our: ['Ra'], raw: ['Ra'], ra: ['Ra'], rah: ['Ra'], ruh: ['Ra'], run: ['Ra'],
+    rue: ['Ru'], ru: ['Ru'], room: ['Ru'], rude: ['Ru'], roof: ['Ru'], root: ['Ru'],
+    re: ['Ri'], ri: ['Ri'], read: ['Ri'], reed: ['Ri'], real: ['Ri'], reach: ['Ri'],
+    bar: ['Ba'], bah: ['Ba'], ba: ['Ba'], buh: ['Ba'], but: ['Ba'], bug: ['Ba'], bus: ['Ba'],
+    boo: ['Bu'], bu: ['Bu'], boom: ['Bu'], boot: ['Bu'], book: ['Bu'], blue: ['Bu'],
+    be: ['Bi'], bee: ['Bi'], b: ['Bi'], bi: ['Bi'], beat: ['Bi'], bean: ['Bi'],
+    go: ['Go'],
+    goo: ['Gu'], gu: ['Gu'], good: ['Gu'], goop: ['Gu'],
+    got: ['Ga'], ga: ['Ga'], gah: ['Ga'], guh: ['Ga'], gum: ['Ga'], gun: ['Ga'], guy: ['Ga'],
+    gee: ['Gi'], gi: ['Gi'], geek: ['Gi'], gear: ['Gi'], give: ['Gi'], key: ['Gi'],
+    ja: ['Ja'], jah: ['Ja'], juh: ['Ja'], jeff: ['Ja'], just: ['Ja'], judge: ['Ja'], jug: ['Ja'], jump: ['Ja'], jar: ['Ja'], jaw: ['Ja'],
+    jew: ['Ju'], ju: ['Ju'], joo: ['Ju'], june: ['Ju'], juice: ['Ju'], you: ['Ju'],
+    jeep: ['Ji'], ji: ['Ji'], jean: ['Ji'], g: ['Ji'],
+    la: ['La'], lah: ['La'], luh: ['La'], law: ['La'], lot: ['La'], love: ['La'], luck: ['La'],
+    lou: ['Lu'], lu: ['Lu'], loo: ['Lu'], lieu: ['Lu'], loop: ['Lu'], look: ['Lu'], luke: ['Lu'],
+    lee: ['Li'], li: ['Li'], lea: ['Li'], lead: ['Li'], leave: ['Li'], lip: ['Li'],
+    taboo: ['Ta', 'Bu'], tarry: ['Ta', 'Ri'], terry: ['Ta', 'Ri'], tully: ['Ta', 'Li'],
+    ruby: ['Ru', 'Bi'], rudy: ['Ru', 'Di'], riley: ['Ri', 'Li'],
+    bally: ['Ba', 'Li'], billy: ['Bi', 'Li'], bully: ['Bu', 'Li'],
+    jolly: ['Ja', 'Li'], julie: ['Ju', 'Li'], gally: ['Ga', 'Li'], gully: ['Ga', 'Li']
+  };
+
+  for (const w of words) {
+    if (w === 'go' || w === 'apply' || w === 'execute') {
+      parsed.push({ command: 'go', label: 'Go' });
+      continue;
     }
-    await loadExternalScriptOnce(TFJS_CDN_URL);
 
-    // Use reliable CPU backend so iOS Safari WebGL never stalls during CNN training
-    try {
-      await tf.setBackend('cpu');
-      await tf.ready();
-    } catch (e) {}
+    if (wordOverrides[w]) {
+      for (const syl of wordOverrides[w]) pushSyllable(syl);
+      continue;
+    }
 
+    const chunkRegex = /(th|wr|gh|ch|[trbgjldkc])([aeiouy]+)/g;
+    const chunks = [];
+    let match;
+    while ((match = chunkRegex.exec(w)) !== null) {
+      chunks.push({ onset: match[1], vowels: match[2] });
+    }
+
+    if (chunks.length > 0) {
+      for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+        const ch = chunks[cIdx];
+        const cons = mapConsonant(ch.onset);
+        if (!cons) continue;
+        if (cIdx > 0 && cIdx === chunks.length - 1 && ch.vowels === 'e' && w.endsWith('e') && chunks[cIdx - 1].vowels !== 'e') {
+          continue;
+        }
+        const isLast = cIdx === chunks.length - 1;
+        const vow = mapVowel(ch.vowels, isLast);
+        pushSyllable(cons + vow);
+      }
+    }
+  }
+  return parsed;
+}
+
+// ============================================================================
+// Local Whisper Tiny (@huggingface/transformers) Pipeline Loader & Transcriber
+// ============================================================================
+const TRANSFORMERS_ESM_URL = [
+  'https:', '//', 'cdn.', 'jsdelivr', '.net', '/npm/@huggingface/transformers@3.4.0/dist/transformers.min.js'
+].join('');
+
+let whisperTranscriber = null;
+let whisperLoadPromise = null;
+let whisperPromptTokenIds = null;
+
+async function ensureWhisperTinyReady() {
+  if (whisperTranscriber) return whisperTranscriber;
+  if (whisperLoadPromise) return whisperLoadPromise;
+
+  whisperLoadPromise = (async () => {
+    const fb = document.getElementById('tm-feedback');
+    if (fb) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = 'Downloading Local Whisper Tiny (~40MB, cached after first load)...';
+    }
+
+    const transformers = await import(TRANSFORMERS_ESM_URL);
+    if (transformers.env) {
+      transformers.env.allowLocalModels = false;
+      transformers.env.useBrowserCache = true;
+    }
+
+    whisperTranscriber = await transformers.pipeline(
+      'automatic-speech-recognition',
+      'Xenova/whisper-tiny.en',
+      {
+        dtype: 'q8',
+        device: 'wasm',
+        progress_callback: (info) => {
+          if (!fb || !info) return;
+          if (info.status === 'progress' && typeof info.progress === 'number') {
+            fb.style.color = 'var(--muted)';
+            fb.textContent = `Downloading Whisper Tiny: ${Math.round(info.progress)}%...`;
+          } else if (info.status === 'ready') {
+            fb.style.color = 'var(--muted)';
+            fb.textContent = 'Initializing Whisper Tiny weights...';
+          }
+        }
+      }
+    );
+
+    // Pre-encode CV syllable prompt so Whisper stays biased toward your syllable vocabulary
     try {
-      cnnModel = await tf.loadLayersModel(CNN_MODEL_URL);
-      if (fb) {
-        fb.style.color = 'var(--good)';
-        fb.textContent = 'Onset CNN voice model loaded! Tap Mic to start.';
+      if (whisperTranscriber.tokenizer && typeof whisperTranscriber.tokenizer.get_prompt_ids === 'function') {
+        whisperPromptTokenIds = whisperTranscriber.tokenizer.get_prompt_ids(
+          'Ta Tu Ti Ra Ru Ri Ba Bu Bi Ga Gu Gi Ja Ju Ji La Lu Li Go.'
+        );
       }
     } catch (e) {
-      cnnModel = null;
-      if (fb) {
-        fb.style.color = 'var(--muted)';
-        fb.textContent = 'Neural engine ready! Record syllables in Train & tap Train & Save.';
-      }
+      whisperPromptTokenIds = null;
     }
-    if (typeof renderTrainerPills === 'function') renderTrainerPills();
-    return cnnModel;
+
+    if (fb) {
+      fb.style.color = 'var(--good)';
+      fb.textContent = 'Whisper Tiny ready! Tap Mic to speak single turns or rapid bursts.';
+    }
+    return whisperTranscriber;
   })();
 
   try {
-    return await tfLoadPromise;
+    return await whisperLoadPromise;
   } catch (err) {
-    tfLoadPromise = null;
+    whisperLoadPromise = null;
     const fb = document.getElementById('tm-feedback');
     if (fb) {
       fb.style.color = 'var(--bad)';
-      fb.textContent = err.message || 'Failed to load neural engine.';
+      fb.textContent = 'Whisper load failed: ' + (err.message || err);
     }
     throw err;
   }
 }
 
-function buildOnsetAlignedSpectrogram(rawFrames) {
-  if (!rawFrames || rawFrames.length < 6) return null;
-
-  const energies = rawFrames.map(f => f.reduce((s, v) => s + v, 0));
-  const peak = Math.max(...energies);
-  if (peak < 25) return null;
-
-  let onsetIdx = 0;
-  while (onsetIdx < rawFrames.length - 5 && energies[onsetIdx] < peak * 0.22) onsetIdx++;
-  const start = Math.max(0, onsetIdx - 2);
-  const aligned = rawFrames.slice(start, start + SPEC_TIME_STEPS);
-
-  const out = new Array(SPEC_TIME_STEPS * SPEC_FREQ_BINS).fill(0);
-  let sum = 0;
-  let count = 0;
-
-  for (let t = 0; t < SPEC_TIME_STEPS; t++) {
-    const frame = t < aligned.length ? aligned[t] : null;
-    for (let f = 0; f < SPEC_FREQ_BINS; f++) {
-      const val = frame ? Math.log1p(frame[f]) : 0;
-      out[t * SPEC_FREQ_BINS + f] = val;
-      sum += val;
-      count++;
-    }
+async function transcribeFloat32AudioWithWhisper(audio16k) {
+  const pipe = await ensureWhisperTinyReady();
+  const opts = {
+    language: 'english',
+    task: 'transcribe',
+    chunk_length_s: 10,
+    stride_length_s: 2,
+    return_timestamps: false
+  };
+  if (whisperPromptTokenIds) {
+    opts.prompt_ids = whisperPromptTokenIds;
   }
-
-  const mean = sum / count;
-  let sqSum = 0;
-  for (let i = 0; i < out.length; i++) {
-    const d = out[i] - mean;
-    out[i] = d;
-    sqSum += d * d;
-  }
-  const std = Math.sqrt(sqSum / count) || 1;
-  for (let i = 0; i < out.length; i++) {
-    out[i] /= std;
-  }
-  return out;
-}
-
-async function trainOnsetCnnModel(onEpochProgress = null) {
-  const fb = document.getElementById('tm-feedback');
-  if (fb) {
-    fb.style.color = 'var(--accent)';
-    fb.textContent = 'Preparing training data...';
-  }
-
-  await ensureOnsetCnnReady();
-  try {
-    await tf.setBackend('cpu');
-    await tf.ready();
-  } catch (e) {}
-
-  const xsList = [];
-  const ysList = [];
-
-  for (let classIdx = 0; classIdx < ALL_VOICE_LABELS.length; classIdx++) {
-    const lbl = ALL_VOICE_LABELS[classIdx];
-    const samples = cnnSamples[lbl] || [];
-    for (const spec of samples) {
-      if (!Array.isArray(spec) || spec.length !== SPEC_TIME_STEPS * SPEC_FREQ_BINS) continue;
-      xsList.push(spec);
-      ysList.push(classIdx);
-
-      const shiftPlus = new Array(spec.length).fill(0);
-      const shiftMinus = new Array(spec.length).fill(0);
-      for (let t = 0; t < SPEC_TIME_STEPS; t++) {
-        for (let f = 0; f < SPEC_FREQ_BINS; f++) {
-          if (t > 0) shiftPlus[t * SPEC_FREQ_BINS + f] = spec[(t - 1) * SPEC_FREQ_BINS + f];
-          if (t < SPEC_TIME_STEPS - 1) shiftMinus[t * SPEC_FREQ_BINS + f] = spec[(t + 1) * SPEC_FREQ_BINS + f];
-        }
-      }
-      xsList.push(shiftPlus, shiftMinus);
-      ysList.push(classIdx, classIdx);
-    }
-  }
-
-  const distinctClasses = new Set(ysList).size;
-  if (distinctClasses < 2) {
-    throw new Error('Record samples for at least 2 different syllables before training.');
-  }
-
-  if (cnnModel) {
-    try { cnnModel.dispose(); } catch (e) {}
-    cnnModel = null;
-  }
-
-  const model = tf.sequential();
-  model.add(tf.layers.conv2d({
-    inputShape: [SPEC_TIME_STEPS, SPEC_FREQ_BINS, 1],
-    filters: 12,
-    kernelSize: [3, 3],
-    activation: 'relu',
-    padding: 'same'
-  }));
-  model.add(tf.layers.maxPooling2d({ poolSize: [2, 2] }));
-  model.add(tf.layers.conv2d({
-    filters: 24,
-    kernelSize: [3, 3],
-    activation: 'relu',
-    padding: 'same'
-  }));
-  model.add(tf.layers.maxPooling2d({ poolSize: [2, 2] }));
-  model.add(tf.layers.flatten());
-  model.add(tf.layers.dropout({ rate: 0.25 }));
-  model.add(tf.layers.dense({ units: 40, activation: 'relu' }));
-  model.add(tf.layers.dense({ units: ALL_VOICE_LABELS.length, activation: 'softmax' }));
-
-  model.compile({
-    optimizer: tf.train.adam(0.0025),
-    loss: 'sparseCategoricalCrossentropy',
-    metrics: ['accuracy']
-  });
-
-  const numExamples = xsList.length;
-  const xData = new Float32Array(numExamples * SPEC_TIME_STEPS * SPEC_FREQ_BINS);
-  for (let i = 0; i < numExamples; i++) {
-    xData.set(xsList[i], i * SPEC_TIME_STEPS * SPEC_FREQ_BINS);
-  }
-
-  const xsTensor = tf.tensor4d(xData, [numExamples, SPEC_TIME_STEPS, SPEC_FREQ_BINS, 1]);
-  const ysTensor = tf.tensor1d(new Float32Array(ysList), 'float32');
-
-  const totalEpochs = 30;
-  try {
-    await model.fit(xsTensor, ysTensor, {
-      epochs: totalEpochs,
-      batchSize: Math.min(16, numExamples),
-      shuffle: true,
-      yieldEvery: 'epoch',
-      callbacks: {
-        onEpochEnd: async (epoch, logs) => {
-          if (onEpochProgress) onEpochProgress(epoch + 1, totalEpochs, logs);
-        }
-      }
-    });
-  } finally {
-    xsTensor.dispose();
-    ysTensor.dispose();
-  }
-
-  cnnModel = model;
-  try {
-    await cnnModel.save(CNN_MODEL_URL);
-  } catch (e) {}
-}
-
-function predictOnsetSpectrogram(spec) {
-  if (!cnnModel || !window.tf || !spec) return null;
-  return tf.tidy(() => {
-    const input = tf.tensor4d(new Float32Array(spec), [1, SPEC_TIME_STEPS, SPEC_FREQ_BINS, 1]);
-    const probs = cnnModel.predict(input).dataSync();
-    let bestIdx = 0;
-    let secondProb = -Infinity;
-    for (let i = 1; i < probs.length; i++) {
-      if (probs[i] > probs[bestIdx]) {
-        secondProb = probs[bestIdx];
-        bestIdx = i;
-      } else if (probs[i] > secondProb) {
-        secondProb = probs[i];
-      }
-    }
-    return {
-      label: ALL_VOICE_LABELS[bestIdx],
-      confidence: probs[bestIdx],
-      margin: probs[bestIdx] - (secondProb === -Infinity ? 0 : secondProb)
-    };
-  });
-}
-
-async function clearAllCnnData() {
-  cnnSamples = {};
-  saveCnnSamplesToStorage();
-  if (cnnModel) {
-    try { cnnModel.dispose(); } catch (e) {}
-    cnnModel = null;
-  }
-  if (window.tf) {
-    try { await tf.io.removeModel(CNN_MODEL_URL); } catch (e) {}
-  }
+  const out = await pipe(audio16k, opts);
+  return (out && out.text) ? out.text.trim() : '';
 }
 
 // ============================================================================
@@ -572,38 +482,6 @@ function redoTurnModeMove() {
 
   updateTurningModeUI();
   enqueueTurnModeAnimations([{ move: nextMove, dir: 1, beforeColors, afterColors }]);
-}
-
-function replaceLastVoiceMoveCleanly(wasBuffered, hadPreviousMove, replacementMove) {
-  cancelTurnModeAnim();
-  if (wasBuffered) {
-    if (hadPreviousMove && turnModeState.bufferedMoves.length > 0) {
-      turnModeState.bufferedMoves.pop();
-    }
-    if (replacementMove) {
-      turnModeState.bufferedMoves.push(replacementMove);
-    }
-    currentColors = recomputeBoardFromHistory();
-    updateTurningModeUI();
-    draw();
-    return;
-  }
-
-  if (hadPreviousMove && turnModeState.appliedMoves.length > 0) {
-    turnModeState.appliedMoves.pop();
-  }
-  const undoneColors = recomputeBoardFromHistory();
-  if (replacementMove) {
-    const correctedColors = applyMoveToMapping(undoneColors, replacementMove.faceIdx, replacementMove.turns);
-    turnModeState.appliedMoves.push(replacementMove);
-    turnModeState.redoStack = [];
-    updateTurningModeUI();
-    enqueueTurnModeAnimations([{ move: replacementMove, dir: 1, beforeColors: undoneColors, afterColors: correctedColors }]);
-  } else {
-    currentColors = undoneColors;
-    updateTurningModeUI();
-    draw();
-  }
 }
 
 function copyTurnModeText(mode) {
