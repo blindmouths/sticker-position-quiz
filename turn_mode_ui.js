@@ -1,4 +1,4 @@
-// UI Builder, 2-Stage Acoustic Trainer & Live Self-Correcting Detector for Turning Mode
+// UI Builder, Variance-Weighted Acoustic Trainer & Clean Self-Correcting Detector for Turning Mode
 function ensureTurningModeUI() {
   loadAcousticTemplates();
 
@@ -140,7 +140,7 @@ function ensureTurningModeUI() {
 
       <div id="tm-feedback" style="min-height:18px; text-align:center; font-size:0.82rem; color:var(--muted);"></div>
 
-      <div id="tm-quick-fix-bar" class="hidden" style="background:#18181b; border:1px solid var(--border); border-radius:6px; padding:5px 6px; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:4px;"></div>
+      <div id="tm-quick-fix-bar" class="hidden" style="background:#18181b; border:1px solid var(--border); border-radius:6px; padding:6px; display:flex; flex-direction:column; gap:4px;"></div>
 
       <div id="tm-trainer-panel" class="hidden" style="background:#121215; border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -262,7 +262,7 @@ function updateTurningModeUI() {
 }
 
 // ============================================================================
-// WebAudio Real-Time Syllable Capture & Self-Correcting Training Engine
+// WebAudio Real-Time Syllable Capture & Clean Self-Correcting Engine
 // ============================================================================
 let audioCtx = null;
 let micStream = null;
@@ -272,6 +272,7 @@ let isMicRunning = false;
 let trainingTargetLabel = null;
 let lastLiveFingerprint = null;
 let lastLiveMatchedLabel = null;
+let lastLiveWasBuffered = false;
 
 function renderTrainerPills() {
   const grid = document.getElementById('tm-train-grid');
@@ -342,7 +343,7 @@ function resetAllVoiceSamples() {
   if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Cleared all recorded voice samples.'; }
 }
 
-// 1-Tap Self-Correction when live mic mishears a syllable
+// 1-Tap Self-Correction: atomically undoes any wrong move from history and applies the right one
 function applyQuickVoiceCorrection(correctLabel) {
   if (!lastLiveFingerprint) return;
   if (!acousticTemplates[correctLabel]) acousticTemplates[correctLabel] = [];
@@ -350,39 +351,51 @@ function applyQuickVoiceCorrection(correctLabel) {
   saveAcousticTemplates();
   renderTrainerPills();
 
+  const hadWrongMove = Boolean(lastLiveMatchedLabel && lastLiveMatchedLabel !== 'Go');
   const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
-  if (lastLiveMatchedLabel && lastLiveMatchedLabel !== 'Go') {
-    if (execMode === 'buffered') deleteBufferedTurn();
-    else undoTurnModeMove();
-  }
 
   if (correctLabel === 'Go') {
+    replaceLastVoiceMoveCleanly(lastLiveWasBuffered, hadWrongMove, null);
     if (execMode === 'buffered') applyBufferedTurns();
   } else {
     const moves = parseMoveNotationString(correctLabel);
-    if (moves.length > 0) handleTurnModeInput(moves[0]);
+    const replacementMove = moves.length > 0 ? moves[0] : null;
+    replaceLastVoiceMoveCleanly(lastLiveWasBuffered, hadWrongMove, replacementMove);
   }
 
   lastLiveFingerprint = null;
+  lastLiveMatchedLabel = null;
   const fixBar = document.getElementById('tm-quick-fix-bar');
   if (fixBar) fixBar.classList.add('hidden');
   const fb = document.getElementById('tm-feedback');
   if (fb) {
     fb.style.color = 'var(--good)';
-    fb.textContent = `Corrected to ${correctLabel} & saved to voice profile!`;
+    fb.textContent = `Fixed → ${correctLabel} (and saved sample)!`;
   }
 }
 
 function showQuickFixBar(matchedLabel) {
   const fixBar = document.getElementById('tm-quick-fix-bar');
   if (!fixBar || !lastLiveFingerprint) return;
-  // Show the 6 consonants in the same vowel row (or all if 'Go') for instant 1-tap correction
-  const vow = matchedLabel && matchedLabel !== 'Go' ? matchedLabel.slice(1) : 'a';
-  const peers = TURN_CONSONANT_ORDER.map(x => x.c + vow).filter(l => l !== matchedLabel);
-  const btns = peers.map(lbl =>
-    `<button type="button" onclick="applyQuickVoiceCorrection('${lbl}')" style="background:#27272a; color:var(--text); border:1px solid var(--border); border-radius:4px; padding:2px 7px; font-size:0.75rem; font-weight:700; cursor:pointer;">${lbl}</button>`
-  ).join('');
-  fixBar.innerHTML = `<span style="font-size:0.73rem; color:var(--muted); margin-right:2px;">Wrong? Fix:</span>${btns}`;
+
+  const rows = ['a', 'u', 'i'];
+  const gridHtml = rows.map(v => {
+    const btns = TURN_CONSONANT_ORDER.map(({ c }) => {
+      const syl = c + v;
+      const isCur = syl === matchedLabel;
+      const bg = isCur ? '#0284c7' : '#27272a';
+      return `<button type="button" onclick="applyQuickVoiceCorrection('${syl}')" style="background:${bg}; color:var(--text); border:1px solid var(--border); border-radius:4px; padding:3px 0; font-size:0.74rem; font-weight:700; cursor:pointer;">${syl}</button>`;
+    }).join('');
+    return `<div style="display:grid; grid-template-columns: repeat(6, 1fr); gap:3px;">${btns}</div>`;
+  }).join('');
+
+  fixBar.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.72rem; color:var(--muted);">
+      <span>Wrong? Tap the syllable you actually said to fix &amp; train:</span>
+      <button type="button" onclick="document.getElementById('tm-quick-fix-bar').classList.add('hidden')" style="background:none; border:none; color:var(--muted); cursor:pointer; font-size:0.8rem;">✕</button>
+    </div>
+    ${gridHtml}
+  `;
   fixBar.classList.remove('hidden');
 }
 
@@ -571,19 +584,21 @@ function onCapturedSyllableFingerprint(fp) {
     return;
   }
 
+  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
   const match = classifySyllableFingerprint(fp);
+  lastLiveFingerprint = fp;
+  lastLiveMatchedLabel = match ? match.label : null;
+  lastLiveWasBuffered = execMode === 'buffered';
+
   if (!match) {
     if (fb) {
       fb.style.color = 'var(--muted)';
-      fb.textContent = 'Sound did not match trained syllables.';
+      fb.textContent = 'Unclear sound — tap what you said below to train it:';
     }
+    showQuickFixBar(null);
     return;
   }
 
-  lastLiveFingerprint = fp;
-  lastLiveMatchedLabel = match.label;
-
-  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
   if (match.label === 'Go') {
     if (execMode === 'buffered') applyBufferedTurns();
     if (fb) { fb.style.color = 'var(--good)'; fb.textContent = `Matched: Go (${Math.round(match.confidence * 100)}%)`; }
