@@ -12,7 +12,6 @@ function isTraceMode() {
   return el && el.value === 'trace';
 }
 
-// Compute 3D position and outward normal for any sticker in STICKERS
 function getSticker3DCoords(s) {
   const face = FACES[s.faceIdx];
   const step = 2 / 3;
@@ -26,7 +25,6 @@ function getSticker3DCoords(s) {
   return { pos, normal: face.normal };
 }
 
-// Generate random turn sequence avoiding same-face repeats (A A) and opposite-axis sandwiches (A B A)
 function generateTurnSequence(minLen, maxLen) {
   const lo = Math.max(1, parseInt(minLen, 10) || 1);
   const hi = Math.max(lo, parseInt(maxLen, 10) || lo);
@@ -52,9 +50,26 @@ function generateTurnSequence(minLen, maxLen) {
   return seq;
 }
 
+// Rotate any 3D vector p by 90 degrees clockwise looking directly at face (where +u is right, +v is up):
+// dot(p, u) -> -dot(p, v), dot(p, v) -> +dot(p, u), dot(p, n) -> unchanged
+function rotateVectorCWOnFace(p, face) {
+  const { normal: n, u, v } = face;
+  const dn = p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+  const du = p[0] * u[0] + p[1] * u[1] + p[2] * u[2];
+  const dv = p[0] * v[0] + p[1] * v[1] + p[2] * v[2];
+  const newU = dv;
+  const newV = -du;
+  return [
+    dn * n[0] + newU * u[0] + newV * v[0],
+    dn * n[1] + newU * u[1] + newV * v[1],
+    dn * n[2] + newU * u[2] + newV * v[2]
+  ];
+}
+
 function applyMoveToMapping(mapping, faceIdx, quarterTurns) {
   const next = [...mapping];
-  const n = FACES[faceIdx].normal;
+  const face = FACES[faceIdx];
+  const n = face.normal;
   const coords = STICKERS.map(getSticker3DCoords);
 
   for (let t = 0; t < quarterTurns; t++) {
@@ -66,17 +81,8 @@ function applyMoveToMapping(mapping, faceIdx, quarterTurns) {
       const dot = pos[0] * n[0] + pos[1] * n[1] + pos[2] * n[2];
       if (dot < 0.5) continue;
 
-      // Clockwise 90-degree rotation around outward face normal n
-      const rotPos = [
-        pos[1] * n[2] - pos[2] * n[1],
-        pos[2] * n[0] - pos[0] * n[2],
-        pos[0] * n[1] - pos[1] * n[0]
-      ];
-      const rotNorm = [
-        normal[1] * n[2] - normal[2] * n[1],
-        normal[2] * n[0] - normal[0] * n[2],
-        normal[0] * n[1] - normal[1] * n[0]
-      ];
+      const rotPos = rotateVectorCWOnFace(pos, face);
+      const rotNorm = rotateVectorCWOnFace(normal, face);
 
       const destIdx = STICKERS.findIndex((d, dIdx) => {
         if (d.type !== s.type) return false;
