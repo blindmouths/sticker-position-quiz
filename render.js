@@ -1,4 +1,4 @@
-// 3D Canvas Rendering + Dynamic Back Mirrors + Drag-to-Rotate + Tap Hit Testing
+// 3D Canvas Rendering + Back Mirrors + Drag-to-Rotate + Tap Hit Testing
 const canvas = document.getElementById('cubeCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -77,7 +77,7 @@ function getMirroredQuad3D(s, pad = 0.04) {
   });
 }
 
-function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeText = null) {
+function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeText = '') {
   ctx.lineWidth = isMirror ? 3.5 : 4;
   ctx.strokeStyle = '#18181b';
   ctx.stroke();
@@ -87,7 +87,7 @@ function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeTex
 
   const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
   const cy = q2D.reduce((sum, p) => sum + p.y, 0) / 4;
-  const r = badgeText ? (isMirror ? 8.5 : 9.5) : (isMirror ? 6.5 : 7.5);
+  const r = badgeText ? (isMirror ? 8.5 : 10) : (isMirror ? 6.5 : 7.5);
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(24, 24, 27, 0.9)';
@@ -97,23 +97,57 @@ function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeTex
   ctx.stroke();
 
   if (badgeText) {
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `bold ${isMirror ? 11 : 12}px system-ui, sans-serif`;
+    ctx.fillStyle = color;
+    ctx.font = `bold ${isMirror ? 10 : 12}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(badgeText, cx, cy + 0.5);
   }
 }
 
-function isStickerHighlighted(slotIdx) {
-  if (typeof isTraceMode === 'function' && isTraceMode()) {
-    return getTraceVisibleSlots().includes(slotIdx);
+function getStickerHighlightInfo(slotIdx) {
+  if (typeof isTraceMode === 'function' && isTraceMode() && traceState.active) {
+    const { showHighlight } = getTraceCueModes();
+    if (traceState.reviewing) {
+      if (!showHighlight) return { highlighted: false, badge: '', color: '#ffffff' };
+      const stepSlots = traceState.stepPositions[traceState.viewStep] || [];
+      const posIdx = stepSlots.indexOf(slotIdx);
+      if (posIdx === -1) return { highlighted: false, badge: '', color: '#ffffff' };
+      const sameType = stepSlots.length === 2 && STICKERS[stepSlots[0]].type === STICKERS[stepSlots[1]].type;
+      return {
+        highlighted: true,
+        badge: sameType ? String(posIdx + 1) : '',
+        color: '#38bdf8'
+      };
+    }
+
+    if (Array.isArray(foundSlotsThisTurn) && foundSlotsThisTurn.includes(slotIdx)) {
+      return { highlighted: true, badge: '✓', color: '#22c55e' };
+    }
+    if (showHighlight) {
+      const startSlots = traceState.stepPositions[0] || [];
+      const posIdx = startSlots.indexOf(slotIdx);
+      if (posIdx !== -1) {
+        const sameType = startSlots.length === 2 && STICKERS[startSlots[0]].type === STICKERS[startSlots[1]].type;
+        return {
+          highlighted: true,
+          badge: sameType ? String(posIdx + 1) : '',
+          color: '#ffffff'
+        };
+      }
+    }
+    return { highlighted: false, badge: '', color: '#ffffff' };
   }
+
   if (typeof isFindOnCubeMode === 'function' && isFindOnCubeMode()) {
-    return Array.isArray(foundSlotsThisTurn) && foundSlotsThisTurn.includes(slotIdx);
+    const found = Array.isArray(foundSlotsThisTurn) && foundSlotsThisTurn.includes(slotIdx);
+    return { highlighted: found, badge: found ? '✓' : '', color: '#22c55e' };
   }
-  if (turnLocked) return targetSlotIndices.includes(slotIdx);
-  return requiredAnswers.some(ans => ans.slotIdx === slotIdx);
+
+  const active = turnLocked
+    ? targetSlotIndices.includes(slotIdx)
+    : requiredAnswers.some(ans => ans.slotIdx === slotIdx);
+  return { highlighted: active, badge: '', color: '#ffffff' };
 }
 
 function pointInQuad(px, py, quad) {
@@ -228,20 +262,19 @@ function draw() {
 
         const mq2D = getMirroredQuad3D(s, 0.04).map(transformPoint).map(v => project(v, true));
         const cFace = FACES[currentColors[idx]];
-        const isTarget = isStickerHighlighted(idx);
+        const hl = getStickerHighlightInfo(idx);
         const isWrong = idx === wrongTapSlotIdx;
-        const badge = typeof getTraceSlotBadge === 'function' ? getTraceSlotBadge(idx) : null;
 
         ctx.beginPath();
         ctx.moveTo(mq2D[0].x, mq2D[0].y);
         for (let i = 1; i < 4; i++) ctx.lineTo(mq2D[i].x, mq2D[i].y);
         ctx.closePath();
 
-        ctx.fillStyle = `rgba(${cFace.rgb}, ${(isTarget || isWrong) ? 0.78 : 0.42})`;
+        ctx.fillStyle = `rgba(${cFace.rgb}, ${(hl.highlighted || isWrong) ? 0.78 : 0.42})`;
         ctx.fill();
 
         if (isWrong) drawStickerHighlight(mq2D, true, '#ef4444');
-        else if (isTarget) drawStickerHighlight(mq2D, true, '#22c55e', badge);
+        else if (hl.highlighted) drawStickerHighlight(mq2D, true, hl.color, hl.badge);
         else {
           ctx.lineWidth = 1.2;
           ctx.strokeStyle = 'rgba(9, 9, 11, 0.55)';
@@ -274,10 +307,9 @@ function draw() {
 
   for (const item of items) {
     const { s, idx, quad3D, dotFront } = item;
-    const isTarget = isStickerHighlighted(idx);
+    const hl = getStickerHighlightInfo(idx);
     const isWrong = idx === wrongTapSlotIdx;
     const isCenterVisible = s.type === 'center' && visibleCenters.includes(s.faceIdx);
-    const badge = typeof getTraceSlotBadge === 'function' ? getTraceSlotBadge(idx) : null;
 
     if (isFullCube) {
       if (!dotFront) continue;
@@ -293,14 +325,14 @@ function draw() {
       ctx.fill();
 
       if (isWrong) drawStickerHighlight(q2D, false, '#ef4444');
-      else if (isTarget) drawStickerHighlight(q2D, false, '#ffffff', badge);
+      else if (hl.highlighted) drawStickerHighlight(q2D, false, hl.color, hl.badge);
       else {
         ctx.lineWidth = 2.5;
         ctx.strokeStyle = '#09090b';
         ctx.stroke();
       }
     } else {
-      if (!isCenterVisible && !isTarget && !isWrong) continue;
+      if (!isCenterVisible && !hl.highlighted && !isWrong) continue;
       const q2D = quad3D.map(v => project(v, false));
 
       ctx.beginPath();
@@ -315,8 +347,8 @@ function draw() {
         ctx.lineWidth = dotFront ? 1.8 : 1.2;
         ctx.strokeStyle = dotFront ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.4)';
         ctx.stroke();
-      } else if (isTarget || isWrong) {
-        const strokeCol = isWrong ? '#ef4444' : '#ffffff';
+      } else if (hl.highlighted || isWrong) {
+        const strokeCol = isWrong ? '#ef4444' : hl.color;
         ctx.fillStyle = isWrong
           ? 'rgba(239, 68, 68, 0.35)'
           : `rgba(161, 161, 170, ${dotFront ? 0.42 : 0.3})`;
@@ -334,7 +366,7 @@ function draw() {
         ctx.font = `bold ${dotFront ? 16 : 14}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(isWrong ? '✕' : (badge || '?'), cx, cy);
+        ctx.fillText(isWrong ? '✕' : (hl.badge || '?'), cx, cy);
       }
     }
   }
@@ -353,7 +385,7 @@ function draw() {
   }
 }
 
-// Drag-to-Rotate + Single-Tap Detection
+// Drag-to-Rotate + Tap Detection (active in both "Find on Cube" and "Trace Sequences")
 let isDragging = false;
 let dragMoved = false;
 let downX = 0, downY = 0;
@@ -361,7 +393,7 @@ let lastX = 0, lastY = 0;
 
 function handleCanvasTapCandidate(clientX, clientY) {
   const canTap = (typeof isFindOnCubeMode === 'function' && isFindOnCubeMode()) ||
-                 (typeof isTraceMode === 'function' && isTraceMode() && !traceState.reviewMode);
+                 (typeof isTraceMode === 'function' && isTraceMode() && !traceState.reviewing);
   if (!canTap) return;
 
   const rect = canvas.getBoundingClientRect();
