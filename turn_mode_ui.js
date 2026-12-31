@@ -1,7 +1,7 @@
-// UI Builder, TensorFlow.js Spectrogram CNN Trainer & Live Recognizer for Turning Mode
-const TRAINER_ALL_LABELS = [...ALL_VOICE_LABELS, '_background_noise_'];
-
+// UI Builder, Onset-Aligned 2D Spectrogram CNN Trainer & Rapid-Fire Detector for Turning Mode
 function ensureTurningModeUI() {
+  loadSavedCnnSamples();
+
   const modeSel = document.getElementById('quiz-mode');
   if (modeSel && ![...modeSel.options].some(o => o.value === 'turn')) {
     const opt = document.createElement('option');
@@ -133,7 +133,7 @@ function ensureTurningModeUI() {
       <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap:5px;">
         <button type="button" class="btn" id="tm-undo-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="undoTurnModeMove()">Undo</button>
         <button type="button" class="btn" id="tm-redo-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="redoTurnModeMove()">Redo</button>
-        <button type="button" class="btn" id="tm-mic-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="toggleTfLiveMic()">Mic</button>
+        <button type="button" class="btn" id="tm-mic-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="toggleOnsetCnnMic()">Mic</button>
         <button type="button" class="btn" id="tm-train-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="toggleVoiceTrainerPanel()">Train</button>
         <button type="button" class="btn" style="padding:7px 2px; font-size:0.82rem;" onclick="initTurnModeSession()">Reset</button>
       </div>
@@ -144,23 +144,27 @@ function ensureTurningModeUI() {
 
       <div id="tm-trainer-panel" class="hidden" style="background:#121215; border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center;">
-          <span style="font-size:0.82rem; font-weight:700; color:var(--text);">Neural Spectrogram Trainer</span>
+          <span style="font-size:0.82rem; font-weight:700; color:var(--text);">Onset-Aligned Neural Trainer</span>
           <label style="font-size:0.76rem; color:var(--muted); display:flex; align-items:center; gap:4px; cursor:pointer;">
-            <input type="checkbox" id="tm-train-auto" /> Auto-advance
+            <input type="checkbox" id="tm-train-auto" checked /> Auto-advance
           </label>
         </div>
         <div style="font-size:0.75rem; color:var(--muted);">
-          1) Record 3–4 samples of <strong>Noise</strong> (stay silent) &amp; 3–4 samples per syllable (record both "ah" &amp; "uh" for "a"). 2) Tap <strong>Train Model</strong>.
+          1) Adjust <strong>Mic Gate</strong> so the bar stays gray when quiet. 2) Say each syllable 3–4 times (both "ah" &amp; "uh" for "a"). 3) Tap <strong>Train &amp; Save</strong>.
         </div>
         <div id="tm-train-grid" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:4px;"></div>
-        <div style="display:grid; grid-template-columns: 1.4fr 1fr; gap:6px;">
-          <button type="button" class="btn btn-primary" id="tm-rec-sample-btn" style="padding:7px 6px; font-size:0.82rem;" onclick="recordTfExampleForTarget()">Record "Ta" (1s)</button>
-          <button type="button" class="btn" id="tm-train-model-btn" style="padding:7px 6px; font-size:0.82rem; border-color:#0284c7;" onclick="runTfModelTraining()">Train &amp; Save</button>
+        <div style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:var(--muted);">
+          <span style="white-space:nowrap;">Mic Gate:</span>
+          <input type="range" id="tm-mic-gate" min="0.03" max="0.18" step="0.005" value="0.055" style="flex:1;" />
+          <div style="width:70px; height:6px; background:#27272a; border-radius:3px; overflow:hidden;">
+            <div id="tm-vu-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.04s;"></div>
+          </div>
         </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-          <button type="button" class="btn" id="tm-clear-single-btn" style="padding:4px 8px; font-size:0.75rem; white-space:nowrap;" onclick="clearSingleTfClass()">Clear Ta</button>
-          <button type="button" class="btn" style="padding:4px 8px; font-size:0.75rem; white-space:nowrap;" onclick="clearAllTfClasses()">Clear All</button>
-          <button type="button" class="btn" style="padding:4px 10px; font-size:0.75rem;" onclick="toggleVoiceTrainerPanel(false)">Close</button>
+        <div style="display:grid; grid-template-columns: 1.3fr 1fr 1fr 0.8fr; gap:5px;">
+          <button type="button" class="btn btn-primary" id="tm-train-model-btn" style="padding:6px 4px; font-size:0.78rem;" onclick="runOnsetCnnTraining()">Train &amp; Save</button>
+          <button type="button" class="btn" id="tm-clear-single-btn" style="padding:6px 4px; font-size:0.75rem;" onclick="resetSelectedCnnClass()">Clear Ta</button>
+          <button type="button" class="btn" style="padding:6px 4px; font-size:0.75rem;" onclick="resetAllCnnSamples()">Clear All</button>
+          <button type="button" class="btn" style="padding:6px 4px; font-size:0.75rem;" onclick="toggleVoiceTrainerPanel(false)">Done</button>
         </div>
       </div>
 
@@ -205,8 +209,8 @@ function updateTurningModeUI() {
   if (settingsGrp) settingsGrp.classList.toggle('hidden', !active);
   if (!active) return;
 
-  if (active && !tfTransferRecognizer && !tfInitPromise) {
-    ensureTfSpeechRecognizer().catch(() => {});
+  if (active && !window.tf && !tfLoadPromise) {
+    ensureOnsetCnnReady().catch(() => {});
   }
 
   const startMode = document.getElementById('tm-start-mode')?.value || 'solved';
@@ -263,44 +267,36 @@ function updateTurningModeUI() {
 }
 
 // ============================================================================
-// TensorFlow.js Trainer & Live Listening Controls
+// WebAudio Onset Detector + Rapid-Fire 2D Spectrogram CNN Engine
 // ============================================================================
-let tfSelectedTarget = '_background_noise_';
-let isTfLiveListening = false;
-let isTfRecordingSample = false;
-let lastTfMatchedLabel = null;
-let lastTfWasBuffered = false;
-
-function displayNameForLabel(lbl) {
-  return lbl === '_background_noise_' ? 'Noise' : lbl;
-}
+let audioCtx = null;
+let micStream = null;
+let analyserNode = null;
+let acousticLoopId = null;
+let isMicRunning = false;
+let trainingTargetLabel = null;
+let lastLiveSpectrogram = null;
+let lastLiveMatchedLabel = null;
+let lastLiveWasBuffered = false;
 
 function renderTrainerPills() {
   const grid = document.getElementById('tm-train-grid');
   if (!grid) return;
-  const counts = getTfExampleCounts();
-
-  grid.innerHTML = TRAINER_ALL_LABELS.map(lbl => {
-    const count = counts[lbl] || 0;
-    const isTarget = tfSelectedTarget === lbl;
+  grid.innerHTML = ALL_VOICE_LABELS.map(lbl => {
+    const count = (cnnSamples[lbl] || []).length;
+    const isTarget = trainingTargetLabel === lbl;
     const bg = isTarget ? '#0284c7' : (count > 0 ? '#1e293b' : '#18181b');
     const border = isTarget ? '#38bdf8' : (count > 0 ? '#0284c7' : 'var(--border)');
-    const spanStyle = (lbl === 'Go' || lbl === '_background_noise_') ? 'grid-column: span 3;' : '';
-    const niceName = displayNameForLabel(lbl);
-    return `<button type="button" onclick="selectTfTarget('${lbl}')" style="${spanStyle} padding:5px 2px; border-radius:5px; border:1px solid ${border}; background:${bg}; color:var(--text); font-size:0.78rem; font-weight:700; cursor:pointer;">${niceName} <span style="color:var(--accent); font-weight:400;">(${count})</span></button>`;
+    const spanStyle = lbl === 'Go' ? 'grid-column: span 6;' : '';
+    return `<button type="button" onclick="selectTrainingTarget('${lbl}')" style="${spanStyle} padding:5px 2px; border-radius:5px; border:1px solid ${border}; background:${bg}; color:var(--text); font-size:0.78rem; font-weight:700; cursor:pointer;">${lbl} <span style="color:var(--accent); font-weight:400;">(${count})</span></button>`;
   }).join('');
-
-  const niceSel = displayNameForLabel(tfSelectedTarget);
-  const recBtn = document.getElementById('tm-rec-sample-btn');
-  if (recBtn) {
-    recBtn.textContent = isTfRecordingSample ? `Recording ${niceSel}...` : `Record "${niceSel}" (1s)`;
-    recBtn.disabled = isTfRecordingSample;
-  }
 
   const singleBtn = document.getElementById('tm-clear-single-btn');
   if (singleBtn) {
-    singleBtn.textContent = `Clear ${niceSel}`;
-    singleBtn.disabled = (counts[tfSelectedTarget] || 0) === 0 || isTfRecordingSample;
+    const activeLbl = trainingTargetLabel || ALL_VOICE_LABELS[0];
+    const activeCount = (cnnSamples[activeLbl] || []).length;
+    singleBtn.textContent = `Clear ${activeLbl}`;
+    singleBtn.disabled = activeCount === 0;
   }
 }
 
@@ -311,130 +307,104 @@ async function toggleVoiceTrainerPanel(forceOpen = null) {
   const shouldOpen = forceOpen !== null ? forceOpen : panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !shouldOpen);
   if (shouldOpen) {
-    if (isTfLiveListening) await stopTfLiveMic();
     if (fixBar) fixBar.classList.add('hidden');
-    await ensureTfSpeechRecognizer();
+    await ensureOnsetCnnReady();
+    if (!trainingTargetLabel) trainingTargetLabel = ALL_VOICE_LABELS[0];
+    renderTrainerPills();
+    if (!isMicRunning) startOnsetAudioEngine();
+  } else {
+    trainingTargetLabel = null;
     renderTrainerPills();
   }
 }
 
-function selectTfTarget(lbl) {
-  tfSelectedTarget = lbl;
+function selectTrainingTarget(lbl) {
+  trainingTargetLabel = lbl;
   renderTrainerPills();
   const fb = document.getElementById('tm-feedback');
   if (fb) {
     fb.style.color = 'var(--accent)';
-    fb.textContent = lbl === '_background_noise_'
-      ? 'Selected Noise — tap Record and stay quiet for 1 second.'
-      : `Selected "${lbl}" — tap Record and say "${lbl}" clearly.`;
+    fb.textContent = `Say "${lbl}" clearly now...`;
   }
+  if (!isMicRunning) startOnsetAudioEngine();
 }
 
-async function recordTfExampleForTarget() {
-  if (isTfRecordingSample) return;
+function resetSelectedCnnClass() {
+  const lbl = trainingTargetLabel || ALL_VOICE_LABELS[0];
+  delete cnnSamples[lbl];
+  saveCnnSamplesToStorage();
+  renderTrainerPills();
   const fb = document.getElementById('tm-feedback');
-  try {
-    const rec = await ensureTfSpeechRecognizer();
-    isTfRecordingSample = true;
-    renderTrainerPills();
-    const niceName = displayNameForLabel(tfSelectedTarget);
-    if (fb) {
-      fb.style.color = 'var(--accent)';
-      fb.textContent = tfSelectedTarget === '_background_noise_'
-        ? 'Capturing room noise...'
-        : `Speak "${niceName}" now...`;
-    }
-
-    await rec.collectExample(tfSelectedTarget);
-    isTfRecordingSample = false;
-
-    const autoAdv = document.getElementById('tm-train-auto')?.checked;
-    if (autoAdv) {
-      const idx = TRAINER_ALL_LABELS.indexOf(tfSelectedTarget);
-      tfSelectedTarget = TRAINER_ALL_LABELS[(idx + 1) % TRAINER_ALL_LABELS.length];
-    }
-    renderTrainerPills();
-
-    if (fb) {
-      fb.style.color = 'var(--good)';
-      fb.textContent = `Recorded "${niceName}"! Remember to tap "Train & Save" when done.`;
-    }
-  } catch (err) {
-    isTfRecordingSample = false;
-    renderTrainerPills();
-    if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = 'Mic error during sample recording.'; }
+  if (fb) {
+    fb.style.color = 'var(--accent)';
+    fb.textContent = `Cleared "${lbl}" — say "${lbl}" now to re-record...`;
   }
+  if (!isMicRunning) startOnsetAudioEngine();
 }
 
-async function runTfModelTraining() {
+async function resetAllCnnSamples() {
+  await clearAllCnnData();
+  renderTrainerPills();
   const fb = document.getElementById('tm-feedback');
-  const trainBtn = document.getElementById('tm-train-model-btn');
-  if (trainBtn) trainBtn.disabled = true;
+  if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Cleared all samples and neural model.'; }
+}
+
+async function runOnsetCnnTraining() {
+  const fb = document.getElementById('tm-feedback');
+  const btn = document.getElementById('tm-train-model-btn');
+  if (btn) btn.disabled = true;
   try {
-    await trainAndSaveTfModel((ep, total, logs) => {
+    await trainOnsetCnnModel((ep, total, logs) => {
       if (fb) {
         fb.style.color = 'var(--accent)';
         const acc = logs && logs.acc !== undefined ? ` (${Math.round(logs.acc * 100)}% acc)` : '';
-        fb.textContent = `Training neural net: epoch ${ep}/${total}${acc}...`;
+        fb.textContent = `Training Onset CNN: ${ep}/${total}${acc}...`;
       }
     });
     if (fb) {
       fb.style.color = 'var(--good)';
-      fb.textContent = 'Model trained & saved! Tap Mic to use live voice.';
+      fb.textContent = 'Onset CNN trained & saved! Tap Done or Mic.';
     }
   } catch (err) {
     if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = err.message || 'Training failed.'; }
   } finally {
-    if (trainBtn) trainBtn.disabled = false;
+    if (btn) btn.disabled = false;
   }
-}
-
-async function clearSingleTfClass() {
-  const rec = await ensureTfSpeechRecognizer();
-  try {
-    rec.clearExamples(tfSelectedTarget);
-  } catch (e) {}
-  renderTrainerPills();
-  const fb = document.getElementById('tm-feedback');
-  if (fb) {
-    fb.style.color = 'var(--muted)';
-    fb.textContent = `Cleared "${displayNameForLabel(tfSelectedTarget)}" examples.`;
-  }
-}
-
-async function clearAllTfClasses() {
-  await resetAllTfExamples();
-  renderTrainerPills();
-  const fb = document.getElementById('tm-feedback');
-  if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Cleared all training examples.'; }
 }
 
 function applyQuickVoiceCorrection(correctLabel) {
-  const hadWrongMove = Boolean(lastTfMatchedLabel && lastTfMatchedLabel !== 'Go');
+  if (!lastLiveSpectrogram) return;
+  if (!cnnSamples[correctLabel]) cnnSamples[correctLabel] = [];
+  cnnSamples[correctLabel].push(lastLiveSpectrogram);
+  saveCnnSamplesToStorage();
+  renderTrainerPills();
+
+  const hadWrongMove = Boolean(lastLiveMatchedLabel && lastLiveMatchedLabel !== 'Go');
   const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
 
   if (correctLabel === 'Go') {
-    replaceLastVoiceMoveCleanly(lastTfWasBuffered, hadWrongMove, null);
+    replaceLastVoiceMoveCleanly(lastLiveWasBuffered, hadWrongMove, null);
     if (execMode === 'buffered') applyBufferedTurns();
   } else {
     const moves = parseMoveNotationString(correctLabel);
     const replacementMove = moves.length > 0 ? moves[0] : null;
-    replaceLastVoiceMoveCleanly(lastTfWasBuffered, hadWrongMove, replacementMove);
+    replaceLastVoiceMoveCleanly(lastLiveWasBuffered, hadWrongMove, replacementMove);
   }
 
-  lastTfMatchedLabel = null;
+  lastLiveSpectrogram = null;
+  lastLiveMatchedLabel = null;
   const fixBar = document.getElementById('tm-quick-fix-bar');
   if (fixBar) fixBar.classList.add('hidden');
   const fb = document.getElementById('tm-feedback');
   if (fb) {
     fb.style.color = 'var(--good)';
-    fb.textContent = `Corrected to ${correctLabel}.`;
+    fb.textContent = `Fixed → ${correctLabel} (sample saved; re-train anytime to update CNN)!`;
   }
 }
 
 function showQuickFixBar(matchedLabel) {
   const fixBar = document.getElementById('tm-quick-fix-bar');
-  if (!fixBar) return;
+  if (!fixBar || !lastLiveSpectrogram) return;
 
   const rows = ['a', 'u', 'i'];
   const gridHtml = rows.map(v => {
@@ -457,79 +427,230 @@ function showQuickFixBar(matchedLabel) {
   fixBar.classList.remove('hidden');
 }
 
-async function toggleTfLiveMic() {
-  if (isTfLiveListening) {
-    await stopTfLiveMic();
+async function toggleOnsetCnnMic() {
+  if (isMicRunning) {
+    stopOnsetAudioEngine();
     return;
   }
+  await ensureOnsetCnnReady();
+  if (!cnnModel) {
+    await toggleVoiceTrainerPanel(true);
+    const fb = document.getElementById('tm-feedback');
+    if (fb) {
+      fb.style.color = 'var(--accent)';
+      fb.textContent = 'Record samples & tap "Train & Save" first!';
+    }
+    return;
+  }
+  const panel = document.getElementById('tm-trainer-panel');
+  if (panel) panel.classList.add('hidden');
+  trainingTargetLabel = null;
+  startOnsetAudioEngine();
+}
+
+async function startOnsetAudioEngine() {
   const fb = document.getElementById('tm-feedback');
   try {
-    const rec = await ensureTfSpeechRecognizer();
-    if (!tfModelTrained) {
-      await toggleVoiceTrainerPanel(true);
-      if (fb) {
-        fb.style.color = 'var(--accent)';
-        fb.textContent = 'Record samples & tap "Train & Save" first!';
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
+    });
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AudioCtx();
+    const source = audioCtx.createMediaStreamSource(micStream);
+    analyserNode = audioCtx.createAnalyser();
+    analyserNode.fftSize = 1024;
+    analyserNode.smoothingTimeConstant = 0.15;
+    source.connect(analyserNode);
+
+    isMicRunning = true;
+    const btn = document.getElementById('tm-mic-btn');
+    if (btn) { btn.classList.add('listening'); btn.textContent = 'Stop'; }
+
+    const freqData = new Uint8Array(analyserNode.frequencyBinCount);
+    const timeData = new Uint8Array(analyserNode.fftSize);
+
+    const preRoll = [];
+    let capturedFrames = [];
+    let voicedFrames = 0;
+    let inSyllable = false;
+    let silenceFrames = 0;
+    let cooldownFrames = 0;
+    let noiseFloor = 0.025;
+    let calibrationFrames = 18;
+
+    function processAudioFrame() {
+      if (!isMicRunning || !analyserNode) return;
+      analyserNode.getByteTimeDomainData(timeData);
+      analyserNode.getByteFrequencyData(freqData);
+
+      let sumSq = 0;
+      for (let i = 0; i < timeData.length; i++) {
+        const norm = (timeData[i] - 128) / 128;
+        sumSq += norm * norm;
       }
-      return;
-    }
+      const rms = Math.sqrt(sumSq / timeData.length);
 
-    const panel = document.getElementById('tm-trainer-panel');
-    if (panel) panel.classList.add('hidden');
+      const gateSlider = document.getElementById('tm-mic-gate');
+      const minGate = gateSlider ? parseFloat(gateSlider.value) : 0.055;
+      const startThresh = Math.max(minGate, noiseFloor * 2.8);
+      const stopThresh = startThresh * 0.65;
 
-    const labels = rec.wordLabels();
-    await rec.listen(result => {
-      if (!isTurningMode()) return;
-      const scores = result.scores;
-      let bestIdx = 0;
-      for (let i = 1; i < scores.length; i++) {
-        if (scores[i] > scores[bestIdx]) bestIdx = i;
+      const vu = document.getElementById('tm-vu-bar');
+      if (vu) {
+        vu.style.width = `${Math.min(100, Math.round(rms * 400))}%`;
+        vu.style.background = rms > startThresh ? '#22c55e' : '#52525b';
       }
-      const bestLabel = labels[bestIdx];
-      const bestProb = scores[bestIdx];
-      if (bestLabel === '_background_noise_' || bestProb < 0.72) return;
 
-      const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
-      lastTfMatchedLabel = bestLabel;
-      lastTfWasBuffered = execMode === 'buffered';
+      const bands = new Array(SPEC_FREQ_BINS).fill(0);
+      for (let b = 0; b < SPEC_FREQ_BINS; b++) {
+        const lo = Math.floor(3 + Math.pow(b / SPEC_FREQ_BINS, 1.45) * 175);
+        const hi = Math.max(lo + 1, Math.floor(3 + Math.pow((b + 1) / SPEC_FREQ_BINS, 1.45) * 175));
+        let acc = 0;
+        for (let k = lo; k < hi && k < freqData.length; k++) acc += freqData[k];
+        bands[b] = acc / (hi - lo);
+      }
 
-      if (bestLabel === 'Go') {
-        if (execMode === 'buffered') applyBufferedTurns();
-        if (fb) { fb.style.color = 'var(--good)'; fb.textContent = `Neural Match: Go (${Math.round(bestProb * 100)}%)`; }
-        showQuickFixBar('Go');
+      if (calibrationFrames > 0) {
+        noiseFloor = noiseFloor * 0.8 + rms * 0.2;
+        calibrationFrames--;
+        acousticLoopId = requestAnimationFrame(processAudioFrame);
         return;
       }
 
-      const moves = parseMoveNotationString(bestLabel);
-      if (moves.length > 0) {
-        handleTurnModeInput(moves[0]);
-        if (fb) {
-          fb.style.color = 'var(--good)';
-          fb.textContent = `Neural Match: ${bestLabel} (${Math.round(bestProb * 100)}%)`;
-        }
-        showQuickFixBar(bestLabel);
+      if (cooldownFrames > 0) {
+        cooldownFrames--;
+        acousticLoopId = requestAnimationFrame(processAudioFrame);
+        return;
       }
-    }, {
-      includeSpectrogram: false,
-      probabilityThreshold: 0.72,
-      invokeCallbackOnNoiseAndUnknown: false,
-      overlapFactor: 0.35
-    });
 
-    isTfLiveListening = true;
-    const btn = document.getElementById('tm-mic-btn');
-    if (btn) { btn.classList.add('listening'); btn.textContent = 'Stop'; }
-    if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Neural Mic listening...'; }
+      if (!inSyllable) {
+        if (rms < startThresh * 0.6) {
+          noiseFloor = Math.max(0.015, noiseFloor * 0.96 + rms * 0.04);
+        }
+        preRoll.push(bands);
+        if (preRoll.length > 3) preRoll.shift();
+
+        if (rms > startThresh) {
+          inSyllable = true;
+          silenceFrames = 0;
+          voicedFrames = 1;
+          capturedFrames = [...preRoll, bands];
+        }
+      } else {
+        capturedFrames.push(bands);
+        if (rms > stopThresh) {
+          voicedFrames++;
+          silenceFrames = 0;
+        } else {
+          silenceFrames++;
+        }
+
+        if ((silenceFrames >= 3 && capturedFrames.length >= 6) || capturedFrames.length >= 24) {
+          if (voicedFrames >= 5) {
+            const spec = buildOnsetAlignedSpectrogram(capturedFrames);
+            if (spec) onCapturedOnsetSpectrogram(spec);
+          }
+          inSyllable = false;
+          capturedFrames = [];
+          voicedFrames = 0;
+          silenceFrames = 0;
+          preRoll.length = 0;
+          cooldownFrames = 4;
+        }
+      }
+
+      acousticLoopId = requestAnimationFrame(processAudioFrame);
+    }
+
+    if (fb && !trainingTargetLabel) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = 'Onset CNN mic active — speak single or rapid-fire syllables...';
+    }
+    acousticLoopId = requestAnimationFrame(processAudioFrame);
   } catch (err) {
-    if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = err.message || 'Could not start neural mic.'; }
+    if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = 'Microphone access denied or unavailable.'; }
   }
 }
 
-async function stopTfLiveMic() {
-  if (tfTransferRecognizer && isTfLiveListening) {
-    try { await tfTransferRecognizer.stopListening(); } catch (e) {}
+function stopOnsetAudioEngine() {
+  isMicRunning = false;
+  if (acousticLoopId) {
+    cancelAnimationFrame(acousticLoopId);
+    acousticLoopId = null;
   }
-  isTfLiveListening = false;
+  if (micStream) {
+    micStream.getTracks().forEach(t => t.stop());
+    micStream = null;
+  }
+  if (audioCtx) {
+    audioCtx.close().catch(() => {});
+    audioCtx = null;
+  }
+  analyserNode = null;
   const btn = document.getElementById('tm-mic-btn');
   if (btn) { btn.classList.remove('listening'); btn.textContent = 'Mic'; }
+  const vu = document.getElementById('tm-vu-bar');
+  if (vu) vu.style.width = '0%';
+}
+
+function onCapturedOnsetSpectrogram(spec) {
+  if (!spec || !isTurningMode()) return;
+  const fb = document.getElementById('tm-feedback');
+
+  if (trainingTargetLabel) {
+    if (!cnnSamples[trainingTargetLabel]) cnnSamples[trainingTargetLabel] = [];
+    cnnSamples[trainingTargetLabel].push(spec);
+    saveCnnSamplesToStorage();
+
+    const savedLbl = trainingTargetLabel;
+    const autoAdv = document.getElementById('tm-train-auto')?.checked;
+    if (autoAdv) {
+      const idx = ALL_VOICE_LABELS.indexOf(savedLbl);
+      trainingTargetLabel = ALL_VOICE_LABELS[(idx + 1) % ALL_VOICE_LABELS.length];
+    }
+    renderTrainerPills();
+    if (fb) {
+      fb.style.color = 'var(--good)';
+      fb.textContent = autoAdv
+        ? `Saved "${savedLbl}"! Next: say "${trainingTargetLabel}"...`
+        : `Saved "${savedLbl}" (${cnnSamples[savedLbl].length} total) — tap Train & Save when ready.`;
+    }
+    return;
+  }
+
+  const pred = predictOnsetSpectrogram(spec);
+  if (!pred || pred.confidence < 0.55) {
+    if (fb) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = pred
+        ? `Low confidence (${pred.label} ${Math.round(pred.confidence * 100)}%) — tap what you said:`
+        : 'Train & Save model first.';
+    }
+    lastLiveSpectrogram = spec;
+    lastLiveMatchedLabel = null;
+    showQuickFixBar(null);
+    return;
+  }
+
+  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
+  lastLiveSpectrogram = spec;
+  lastLiveMatchedLabel = pred.label;
+  lastLiveWasBuffered = execMode === 'buffered';
+
+  if (pred.label === 'Go') {
+    if (execMode === 'buffered') applyBufferedTurns();
+    if (fb) { fb.style.color = 'var(--good)'; fb.textContent = `CNN Match: Go (${Math.round(pred.confidence * 100)}%)`; }
+    showQuickFixBar('Go');
+    return;
+  }
+
+  const moves = parseMoveNotationString(pred.label);
+  if (moves.length > 0) {
+    handleTurnModeInput(moves[0]);
+    if (fb) {
+      fb.style.color = 'var(--good)';
+      fb.textContent = `CNN Match: ${pred.label} (${Math.round(pred.confidence * 100)}%)`;
+    }
+    showQuickFixBar(pred.label);
+  }
 }
