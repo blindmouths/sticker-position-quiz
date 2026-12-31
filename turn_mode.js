@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Whisper Tiny + Personal Dual Trainer, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Whisper Tiny + Coverage-Guided Sequence Drills, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -16,6 +16,12 @@ const ALL_VOICE_LABELS = [
   'Tu', 'Ru', 'Bu', 'Gu', 'Ju', 'Lu',
   'Ti', 'Ri', 'Bi', 'Gi', 'Ji', 'Li',
   'Go'
+];
+
+const TURN_SYLLABLES_ONLY = [
+  'Ta', 'Ra', 'Ba', 'Ga', 'Ja', 'La',
+  'Tu', 'Ru', 'Bu', 'Gu', 'Ju', 'Lu',
+  'Ti', 'Ri', 'Bi', 'Gi', 'Ji', 'Li'
 ];
 
 function isTurningMode() {
@@ -81,13 +87,14 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
-// Personal Whisper Calibration Store (Phrase Mappings + 384-D Encoder Embeddings)
+// Personal Whisper Calibration Store (Phrase Mappings + Word Map + Coverage)
 // ============================================================================
 const WHISPER_PROFILE_KEY = 'rubiks_whisper_personal_profile_v1';
 let whisperProfile = {
-  phraseMap: {},        // normalized transcript -> ['Ji', 'Ga', 'Ja']
-  wordMap: {},          // normalized single word -> 'Ga'
-  singleEmbeddings: {}  // 'Ta' -> [ [384 floats], ... ]
+  phraseMap: {},         // normalized transcript -> ['Ji', 'Ga', 'Ja']
+  wordMap: {},           // normalized single word -> 'Ga'
+  singleEmbeddings: {},  // 'Ta' -> [ [384 floats], ... ]
+  syllableDrillCounts: {} // 'Ta' -> count of sequence drill recordings
 };
 
 function normalizeWhisperKey(str) {
@@ -102,11 +109,12 @@ function loadWhisperPersonalProfile() {
       whisperProfile = {
         phraseMap: parsed.phraseMap || {},
         wordMap: parsed.wordMap || {},
-        singleEmbeddings: parsed.singleEmbeddings || {}
+        singleEmbeddings: parsed.singleEmbeddings || {},
+        syllableDrillCounts: parsed.syllableDrillCounts || {}
       };
     }
   } catch (e) {
-    whisperProfile = { phraseMap: {}, wordMap: {}, singleEmbeddings: {} };
+    whisperProfile = { phraseMap: {}, wordMap: {}, singleEmbeddings: {}, syllableDrillCounts: {} };
   }
 }
 
@@ -117,8 +125,20 @@ function saveWhisperPersonalProfile() {
 }
 
 function resetWhisperPersonalProfile() {
-  whisperProfile = { phraseMap: {}, wordMap: {}, singleEmbeddings: {} };
+  whisperProfile = { phraseMap: {}, wordMap: {}, singleEmbeddings: {}, syllableDrillCounts: {} };
   saveWhisperPersonalProfile();
+}
+
+function recordSequenceDrillCompletion(targetSyllables, rawTranscript) {
+  if (!Array.isArray(targetSyllables) || targetSyllables.length === 0) return;
+  for (const syl of targetSyllables) {
+    whisperProfile.syllableDrillCounts[syl] = (whisperProfile.syllableDrillCounts[syl] || 0) + 1;
+  }
+  if (rawTranscript) {
+    teachWhisperPhraseMapping(rawTranscript, targetSyllables);
+  } else {
+    saveWhisperPersonalProfile();
+  }
 }
 
 function teachWhisperPhraseMapping(rawTranscript, targetSyllables) {
@@ -127,12 +147,36 @@ function teachWhisperPhraseMapping(rawTranscript, targetSyllables) {
 
   whisperProfile.phraseMap[norm] = [...targetSyllables];
 
-  // If word count matches syllable count, also learn 1-to-1 word-to-syllable mappings
   const words = norm.split(' ').filter(Boolean);
   if (words.length === targetSyllables.length) {
     for (let i = 0; i < words.length; i++) {
       whisperProfile.wordMap[words[i]] = targetSyllables[i];
     }
+  }
+  saveWhisperPersonalProfile();
+}
+
+function forgetWhisperSequenceMapping(targetSyllables, timesRecorded = 1) {
+  if (!Array.isArray(targetSyllables) || targetSyllables.length === 0) return;
+  const targetStr = targetSyllables.join(',');
+  for (const [phrase, mapped] of Object.entries(whisperProfile.phraseMap || {})) {
+    if (Array.isArray(mapped) && mapped.join(',') === targetStr) {
+      delete whisperProfile.phraseMap[phrase];
+      const words = phrase.split(' ').filter(Boolean);
+      if (words.length === targetSyllables.length) {
+        for (let i = 0; i < words.length; i++) {
+          if (whisperProfile.wordMap[words[i]] === targetSyllables[i]) {
+            delete whisperProfile.wordMap[words[i]];
+          }
+        }
+      }
+    }
+  }
+  for (const syl of targetSyllables) {
+    const prev = whisperProfile.syllableDrillCounts[syl] || 0;
+    const next = Math.max(0, prev - timesRecorded);
+    if (next === 0) delete whisperProfile.syllableDrillCounts[syl];
+    else whisperProfile.syllableDrillCounts[syl] = next;
   }
   saveWhisperPersonalProfile();
 }
@@ -267,7 +311,6 @@ function parseWhisperSyllableOutput(transcript) {
 function resolveUtteranceWithPersonalWhisper(rawTranscript, embedding) {
   const norm = normalizeWhisperKey(rawTranscript);
 
-  // 1. Exact learned phrase match from Sequence Drills or Quick-Fix corrections
   if (norm && whisperProfile.phraseMap && whisperProfile.phraseMap[norm]) {
     const syls = whisperProfile.phraseMap[norm];
     const actions = [];
@@ -281,7 +324,6 @@ function resolveUtteranceWithPersonalWhisper(rawTranscript, embedding) {
     if (actions.length > 0) return actions;
   }
 
-  // 2. If single short word or ambiguous transcript, check trained 384-D Whisper encoder embeddings
   const words = norm ? norm.split(' ').filter(Boolean) : [];
   if (words.length <= 1 && embedding) {
     const embMatch = matchWhisperSingleEmbedding(embedding);
@@ -292,7 +334,6 @@ function resolveUtteranceWithPersonalWhisper(rawTranscript, embedding) {
     }
   }
 
-  // 3. Multi-word / phonetic CV parser with learned word overrides
   return parseWhisperSyllableOutput(rawTranscript);
 }
 
@@ -372,7 +413,6 @@ async function transcribeAndEmbedWithWhisper(audio16k) {
   });
   const text = (out && out.text) ? out.text.trim() : '';
 
-  // Extract normalized 384-D pooled encoder embedding over active speech frames
   let embedding = null;
   try {
     if (pipe.processor && pipe.model && typeof pipe.model.encode === 'function') {
