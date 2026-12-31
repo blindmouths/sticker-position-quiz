@@ -1,4 +1,4 @@
-// 3D Canvas Rendering + Back Mirrors + Drag-to-Rotate + Tap Hit Testing
+// 3D Canvas Rendering + Back Mirrors + Drag-to-Rotate + Tap Hit Testing + Turn Animation
 const canvas = document.getElementById('cubeCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -45,6 +45,34 @@ function project([x, y, z], useMirrorFov = false) {
   return { x: canvas.width / 2 + x * fov, y: canvas.height / 2 - y * fov, z };
 }
 
+function rotatePointByAngleCWOnFace(p, face, angleRad) {
+  const { normal: n, u, v } = face;
+  const dn = p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+  const du = p[0] * u[0] + p[1] * u[1] + p[2] * u[2];
+  const dv = p[0] * v[0] + p[1] * v[1] + p[2] * v[2];
+  const c = Math.cos(angleRad);
+  const s = Math.sin(angleRad);
+  const newU = du * c + dv * s;
+  const newV = -du * s + dv * c;
+  return [
+    dn * n[0] + newU * u[0] + newV * v[0],
+    dn * n[1] + newU * u[1] + newV * v[1],
+    dn * n[2] + newU * u[2] + newV * v[2]
+  ];
+}
+
+function isStickerOnAnimLayer(s, anim) {
+  if (!anim) return false;
+  const face = FACES[s.faceIdx];
+  const turnFace = FACES[anim.faceIdx];
+  const step = 2 / 3;
+  const cx = face.normal[0] + s.col * step * face.u[0] + s.row * step * face.v[0];
+  const cy = face.normal[1] + s.col * step * face.u[1] + s.row * step * face.v[1];
+  const cz = face.normal[2] + s.col * step * face.u[2] + s.row * step * face.v[2];
+  const dot = cx * turnFace.normal[0] + cy * turnFace.normal[1] + cz * turnFace.normal[2];
+  return dot > 0.5;
+}
+
 function getStickerQuad3D(s, pad = 0.055) {
   const face = FACES[s.faceIdx];
   const step = 2 / 3;
@@ -53,18 +81,35 @@ function getStickerQuad3D(s, pad = 0.055) {
   const v0 = s.row * step - step / 2 + pad;
   const v1 = s.row * step + step / 2 - pad;
 
-  return [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([cu, cv]) => [
+  const raw = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([cu, cv]) => [
     face.normal[0] + cu * face.u[0] + cv * face.v[0],
     face.normal[1] + cu * face.u[1] + cv * face.v[1],
     face.normal[2] + cu * face.u[2] + cv * face.v[2]
   ]);
+
+  const anim = window.activeTurnAnim;
+  if (anim && isStickerOnAnimLayer(s, anim)) {
+    const turnFace = FACES[anim.faceIdx];
+    return raw.map(pt => rotatePointByAngleCWOnFace(pt, turnFace, anim.angleCW));
+  }
+  return raw;
 }
 
 function getMirroredQuad3D(s, pad = 0.04) {
   const { scale, dist } = getMirrorParams();
   const face = FACES[s.faceIdx];
   const n = face.normal;
-  const raw = getStickerQuad3D(s, pad);
+  const step = 2 / 3;
+  const u0 = s.col * step - step / 2 + pad;
+  const u1 = s.col * step + step / 2 - pad;
+  const v0 = s.row * step - step / 2 + pad;
+  const v1 = s.row * step + step / 2 - pad;
+
+  const raw = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([cu, cv]) => [
+    n[0] + cu * face.u[0] + cv * face.v[0],
+    n[1] + cu * face.u[1] + cv * face.v[1],
+    n[2] + cu * face.u[2] + cv * face.v[2]
+  ]);
   const center = [n[0] * dist, n[1] * dist, n[2] * dist];
 
   return raw.map(p => {
@@ -110,15 +155,12 @@ function getStickerHighlightInfo(slotIdx) {
     const { showHighlight } = getTraceCueModes();
     if (traceState.reviewing) {
       if (!showHighlight) return { highlighted: false, badge: '', color: '#ffffff' };
-      const stepSlots = traceState.stepPositions[traceState.viewStep] || [];
+      const stepIdx = window.activeTurnAnim ? window.activeTurnAnim.sourceStep : traceState.viewStep;
+      const stepSlots = traceState.stepPositions[stepIdx] || [];
       const posIdx = stepSlots.indexOf(slotIdx);
       if (posIdx === -1) return { highlighted: false, badge: '', color: '#ffffff' };
       const sameType = stepSlots.length === 2 && STICKERS[stepSlots[0]].type === STICKERS[stepSlots[1]].type;
-      return {
-        highlighted: true,
-        badge: sameType ? String(posIdx + 1) : '',
-        color: '#38bdf8'
-      };
+      return { highlighted: true, badge: sameType ? String(posIdx + 1) : '', color: '#38bdf8' };
     }
 
     if (Array.isArray(foundSlotsThisTurn) && foundSlotsThisTurn.includes(slotIdx)) {
@@ -129,11 +171,7 @@ function getStickerHighlightInfo(slotIdx) {
       const posIdx = startSlots.indexOf(slotIdx);
       if (posIdx !== -1) {
         const sameType = startSlots.length === 2 && STICKERS[startSlots[0]].type === STICKERS[startSlots[1]].type;
-        return {
-          highlighted: true,
-          badge: sameType ? String(posIdx + 1) : '',
-          color: '#ffffff'
-        };
+        return { highlighted: true, badge: sameType ? String(posIdx + 1) : '', color: '#ffffff' };
       }
     }
     return { highlighted: false, badge: '', color: '#ffffff' };
@@ -221,6 +259,7 @@ function draw() {
   const display = document.getElementById('display-mode').value;
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
+  const anim = window.activeTurnAnim;
 
   const tVerts = BASE_VERTS.map(transformPoint);
   const pVerts = tVerts.map(v => project(v, useMirrors));
@@ -302,7 +341,13 @@ function draw() {
   const items = STICKERS.map((s, idx) => {
     const quad3D = getStickerQuad3D(s, isFullCube ? 0.035 : 0.055).map(transformPoint);
     const avgZ = quad3D.reduce((sum, p) => sum + p[2], 0) / 4;
-    return { s, idx, quad3D, avgZ, dotFront: faceFacing[s.faceIdx] };
+    let dotFront = faceFacing[s.faceIdx];
+    if (anim && isStickerOnAnimLayer(s, anim)) {
+      const rotNorm = rotatePointByAngleCWOnFace(FACES[s.faceIdx].normal, FACES[anim.faceIdx], anim.angleCW);
+      const n3D = transformPoint(rotNorm);
+      dotFront = (n3D[2] - origin3D[2]) > 0;
+    }
+    return { s, idx, quad3D, avgZ, dotFront };
   }).sort((a, b) => a.avgZ - b.avgZ);
 
   for (const item of items) {
@@ -385,7 +430,7 @@ function draw() {
   }
 }
 
-// Drag-to-Rotate + Tap Detection (active in both "Find on Cube" and "Trace Sequences")
+// Drag-to-Rotate + Tap Detection
 let isDragging = false;
 let dragMoved = false;
 let downX = 0, downY = 0;
