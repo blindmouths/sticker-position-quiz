@@ -125,24 +125,34 @@ function onMirrorSliderChange() {
 }
 
 function syncInputContainersVisibility() {
+  const turning = typeof isTurningMode === 'function' && isTurningMode();
   const findMode = isFindOnCubeMode();
+  const hideQuizInputs = turning || findMode;
   const mode = document.getElementById('input-mode').value;
   const input = document.getElementById('answer-input');
   const inputRow = input ? input.parentElement : null;
   const voiceSel = document.getElementById('voice-continuous');
   const voiceGroup = voiceSel ? voiceSel.closest('.control-group') : null;
   const inputModeSel = document.getElementById('input-mode');
-  const inputModeLabel = inputModeSel ? inputModeSel.closest('.control-group')?.querySelector('label') : null;
+  const inputModeGroup = inputModeSel ? inputModeSel.closest('.control-group') : null;
+  const inputModeLabel = inputModeGroup ? inputModeGroup.querySelector('label') : null;
 
+  if (inputModeGroup) inputModeGroup.classList.toggle('hidden', turning);
   if (inputModeLabel) inputModeLabel.textContent = findMode ? 'Prompt Format' : 'Input Mode';
-  if (voiceGroup) voiceGroup.classList.toggle('hidden', findMode);
-  if (inputRow) inputRow.classList.toggle('hidden', findMode);
-  document.getElementById('numpad-container').classList.toggle('hidden', findMode || mode !== 'number');
-  document.getElementById('keyboard-container').classList.toggle('hidden', findMode || mode !== 'word');
+  if (voiceGroup) voiceGroup.classList.toggle('hidden', hideQuizInputs);
+  if (inputRow) inputRow.classList.toggle('hidden', hideQuizInputs);
+  document.getElementById('numpad-container').classList.toggle('hidden', hideQuizInputs || mode !== 'number');
+  document.getElementById('keyboard-container').classList.toggle('hidden', hideQuizInputs || mode !== 'word');
 }
 
 function onSettingsChange() {
-  const display = document.getElementById('display-mode').value;
+  const turning = typeof isTurningMode === 'function' && isTurningMode();
+  const displaySel = document.getElementById('display-mode');
+  if (turning && displaySel && displaySel.value === 'full_scrambled') {
+    displaySel.value = 'full_solved';
+  }
+
+  const display = displaySel.value;
   const orientMode = document.getElementById('orientation-mode').value;
   const sessionMode = document.getElementById('session-mode').value;
   const pieceFilter = document.getElementById('piece-filter').value;
@@ -158,9 +168,9 @@ function onSettingsChange() {
   if (activeOrient === 'fixed_both') syncAdjacentFrontOptions(false);
 
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
-  const isScrambledBoth = !traceActive && display === 'full_scrambled' && (scramTarget === 'solved_actual' || scramTarget === 'actual_solved');
-  const showPairOrder = pieceFilter === 'pair' && isScrambledBoth;
-  const showDeckBasis = sessionMode === 'deck' && display === 'full_scrambled';
+  const isScrambledBoth = !turning && !traceActive && display === 'full_scrambled' && (scramTarget === 'solved_actual' || scramTarget === 'actual_solved');
+  const showPairOrder = !turning && pieceFilter === 'pair' && isScrambledBoth;
+  const showDeckBasis = !turning && sessionMode === 'deck' && display === 'full_scrambled';
 
   const scramSel = document.getElementById('scramble-target');
   if (scramSel) {
@@ -181,9 +191,18 @@ function onSettingsChange() {
   if (styleGroup) styleGroup.classList.toggle('hidden', !isFullCube);
   document.getElementById('full-cube-mirror-group').classList.toggle('hidden', !isFullCube);
   updateMirrorSlidersVisibility();
-  document.getElementById('scramble-answer-group').classList.toggle('hidden', display !== 'full_scrambled');
+  document.getElementById('scramble-answer-group').classList.toggle('hidden', turning || display !== 'full_scrambled');
+
+  const pieceGroup = document.getElementById('piece-filter')?.closest('.control-group');
+  const sessionGroup = document.getElementById('session-mode')?.closest('.control-group');
+  if (pieceGroup) pieceGroup.classList.toggle('hidden', turning);
+  if (sessionGroup) sessionGroup.classList.toggle('hidden', turning);
 
   syncFactorFilterUI();
+  if (turning) {
+    const fGroup = document.getElementById('factor-filter-group');
+    if (fGroup) fGroup.classList.add('hidden');
+  }
   syncInputContainersVisibility();
 
   const deckBasisGroup = document.getElementById('deck-basis-group');
@@ -204,7 +223,11 @@ function onSettingsChange() {
   document.getElementById('fixed-top-group').classList.toggle('hidden', !showTop);
   document.getElementById('fixed-front-group').classList.toggle('hidden', !showFront);
   document.getElementById('fixed-view-group').classList.toggle('hidden', !showViewAngle);
-  document.getElementById('endless-counter-group').classList.toggle('hidden', sessionMode !== 'endless');
+  document.getElementById('endless-counter-group').classList.toggle('hidden', turning || sessionMode !== 'endless');
+
+  if (typeof updateTurningModeUI === 'function') {
+    updateTurningModeUI();
+  }
 
   saveSettings();
   completedCount = 0;
@@ -274,9 +297,13 @@ function findSlotHoldingActualNumber(targetNumber) {
 }
 
 function updateStatusBar() {
+  const bar = document.getElementById('status-bar');
+  if (typeof isTurningMode === 'function' && isTurningMode()) {
+    bar.textContent = '';
+    return;
+  }
   const sessionMode = document.getElementById('session-mode').value;
   const showCounter = document.getElementById('show-counter').value;
-  const bar = document.getElementById('status-bar');
 
   if (sessionMode === 'deck') {
     bar.textContent = `Completed: ${completedCount} / ${deckTotal}`;
@@ -304,6 +331,64 @@ function applyFixedViewAngle() {
     rotY = sideSign * (0.34 + Math.random() * 0.44);
     rotZ = (Math.random() - 0.5) * 0.36;
   }
+}
+
+function applyChosenOrientation(display, orientMode) {
+  let topIdx, frontIdx;
+  if (orientMode === 'fixed_both') {
+    topIdx = parseInt(document.getElementById('top-prime').value, 10);
+    frontIdx = parseInt(document.getElementById('front-prime').value, 10);
+    if (!areAdjacentFaces(topIdx, frontIdx)) {
+      syncAdjacentFrontOptions(false);
+      frontIdx = parseInt(document.getElementById('front-prime').value, 10);
+    }
+    setBasisFromTopFront(topIdx, frontIdx);
+    applyFixedViewAngle();
+  } else if (orientMode === 'fixed_top') {
+    topIdx = parseInt(document.getElementById('top-prime').value, 10);
+    const validFronts = [0, 1, 2, 3, 4, 5].filter(i => areAdjacentFaces(topIdx, i));
+    frontIdx = validFronts[Math.floor(Math.random() * validFronts.length)];
+    setBasisFromTopFront(topIdx, frontIdx);
+    applyFixedViewAngle();
+  } else if (orientMode === 'fixed_front') {
+    frontIdx = parseInt(document.getElementById('front-prime').value, 10);
+    const validTops = [0, 1, 2, 3, 4, 5].filter(i => areAdjacentFaces(frontIdx, i));
+    topIdx = validTops[Math.floor(Math.random() * validTops.length)];
+    setBasisFromTopFront(topIdx, frontIdx);
+    applyFixedViewAngle();
+  } else {
+    const randOrder = document.getElementById('random-orient-order').value;
+    if (randOrder === 'deck24') {
+      if (orientationDeck.length === 0) orientationDeck = shuffleArray(ALL_24_ORIENTATIONS);
+      [topIdx, frontIdx] = orientationDeck.pop();
+      setBasisFromTopFront(topIdx, frontIdx);
+      const signY = Math.random() < 0.5 ? -1 : 1;
+      rotX = 0.44 + (Math.random() - 0.5) * 0.14;
+      rotY = signY * (0.55 + (Math.random() - 0.5) * 0.2);
+      rotZ = (Math.random() - 0.5) * 0.25;
+    } else {
+      topIdx = Math.floor(Math.random() * 6);
+      const validFronts = [0, 1, 2, 3, 4, 5].filter(i => areAdjacentFaces(topIdx, i));
+      frontIdx = validFronts[Math.floor(Math.random() * validFronts.length)];
+      if (display === 'nocenters_header') {
+        setBasisFromTopFront(topIdx, frontIdx);
+        rotX = 0.45; rotY = -0.58; rotZ = 0;
+      } else {
+        window.fixedBasis = null;
+        const signX = Math.random() < 0.5 ? 1 : -1;
+        const signY = Math.random() < 0.5 ? 1 : -1;
+        rotX = signX * (0.42 + Math.random() * 0.22);
+        rotY = signY * (0.55 + Math.random() * 0.35);
+        rotZ = Math.random() * Math.PI * 2;
+      }
+    }
+  }
+  if (typeof syncViewMatrixFromEuler === 'function') syncViewMatrixFromEuler();
+
+  const banner = document.getElementById('orientation-banner');
+  banner.textContent = display === 'nocenters_header'
+    ? `Top: ${FACES[topIdx].prime}   |   Front: ${FACES[frontIdx].prime}`
+    : '';
 }
 
 function buildRequiredAnswersForTurn(slots) {
@@ -464,6 +549,31 @@ function startTurn() {
 
   const display = document.getElementById('display-mode').value;
   const orientMode = document.getElementById('orientation-mode').value;
+
+  if (display === 'centers6') {
+    visibleCenters = [0, 1, 2, 3, 4, 5];
+  } else if (display === 'centers2') {
+    const c1 = Math.floor(Math.random() * 6);
+    const adj = [0, 1, 2, 3, 4, 5].filter(i => areAdjacentFaces(c1, i));
+    visibleCenters = [c1, adj[Math.floor(Math.random() * adj.length)]];
+  } else {
+    visibleCenters = [];
+  }
+
+  // Handle Turning Mode separately from Quiz modes
+  if (typeof isTurningMode === 'function' && isTurningMode()) {
+    targetSlotIndices = [];
+    requiredAnswers = [];
+    setRevealButtonVisible(false);
+    document.getElementById('prompt-label').textContent = '';
+    updateStatusBar();
+    applyChosenOrientation(display, orientMode);
+    if (typeof initTurnModeSession === 'function') {
+      initTurnModeSession();
+    }
+    return;
+  }
+
   const sessionMode = document.getElementById('session-mode').value;
   const pieceFilter = document.getElementById('piece-filter').value;
   const scramTarget = document.getElementById('scramble-target').value;
@@ -496,75 +606,7 @@ function startTurn() {
       : chosen;
   }
   updateStatusBar();
-
-  if (display === 'centers6') {
-    visibleCenters = [0, 1, 2, 3, 4, 5];
-  } else if (display === 'centers2') {
-    const c1 = Math.floor(Math.random() * 6);
-    const adj = [0, 1, 2, 3, 4, 5].filter(i => areAdjacentFaces(c1, i));
-    visibleCenters = [c1, adj[Math.floor(Math.random() * adj.length)]];
-  } else {
-    visibleCenters = [];
-  }
-
-  let topIdx, frontIdx;
-  if (orientMode === 'fixed_both') {
-    topIdx = parseInt(document.getElementById('top-prime').value, 10);
-    frontIdx = parseInt(document.getElementById('front-prime').value, 10);
-    if (!areAdjacentFaces(topIdx, frontIdx)) {
-      syncAdjacentFrontOptions(false);
-      frontIdx = parseInt(document.getElementById('front-prime').value, 10);
-    }
-    setBasisFromTopFront(topIdx, frontIdx);
-    applyFixedViewAngle();
-  } else if (orientMode === 'fixed_top') {
-    topIdx = parseInt(document.getElementById('top-prime').value, 10);
-    const validFronts = [0, 1, 2, 3, 4, 5].filter(i => areAdjacentFaces(topIdx, i));
-    frontIdx = validFronts[Math.floor(Math.random() * validFronts.length)];
-    setBasisFromTopFront(topIdx, frontIdx);
-    applyFixedViewAngle();
-  } else if (orientMode === 'fixed_front') {
-    frontIdx = parseInt(document.getElementById('front-prime').value, 10);
-    const validTops = [0, 1, 2, 3, 4, 5].filter(i => areAdjacentFaces(frontIdx, i));
-    topIdx = validTops[Math.floor(Math.random() * validTops.length)];
-    setBasisFromTopFront(topIdx, frontIdx);
-    applyFixedViewAngle();
-  } else {
-    const randOrder = document.getElementById('random-orient-order').value;
-    if (randOrder === 'deck24') {
-      if (orientationDeck.length === 0) orientationDeck = shuffleArray(ALL_24_ORIENTATIONS);
-      [topIdx, frontIdx] = orientationDeck.pop();
-      setBasisFromTopFront(topIdx, frontIdx);
-      const signY = Math.random() < 0.5 ? -1 : 1;
-      rotX = 0.44 + (Math.random() - 0.5) * 0.14;
-      rotY = signY * (0.55 + (Math.random() - 0.5) * 0.2);
-      rotZ = (Math.random() - 0.5) * 0.25;
-    } else {
-      topIdx = Math.floor(Math.random() * 6);
-      const validFronts = [0, 1, 2, 3, 4, 5].filter(i => areAdjacentFaces(topIdx, i));
-      frontIdx = validFronts[Math.floor(Math.random() * validFronts.length)];
-      if (display === 'nocenters_header') {
-        setBasisFromTopFront(topIdx, frontIdx);
-        rotX = 0.45; rotY = -0.58; rotZ = 0;
-      } else {
-        window.fixedBasis = null;
-        const signX = Math.random() < 0.5 ? 1 : -1;
-        const signY = Math.random() < 0.5 ? 1 : -1;
-        rotX = signX * (0.42 + Math.random() * 0.22);
-        rotY = signY * (0.55 + Math.random() * 0.35);
-        rotZ = Math.random() * Math.PI * 2;
-      }
-    }
-  }
-
-  if (typeof syncViewMatrixFromEuler === 'function') {
-    syncViewMatrixFromEuler();
-  }
-
-  const banner = document.getElementById('orientation-banner');
-  banner.textContent = display === 'nocenters_header'
-    ? `Top: ${FACES[topIdx].prime}   |   Front: ${FACES[frontIdx].prime}`
-    : '';
+  applyChosenOrientation(display, orientMode);
 
   if (isTraceMode()) {
     const minLen = document.getElementById('trace-len-min')?.value || 2;
@@ -736,5 +778,7 @@ function initApp() {
   await loadScript('ui.js');
   await loadScript('input.js');
   await loadScript('trace.js');
+  await loadScript('turn_mode.js');
+  await loadScript('turn_mode_ui.js');
   initApp();
 })();
