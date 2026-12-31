@@ -557,6 +557,10 @@ function startTurn() {
     }
   }
 
+  if (typeof syncViewMatrixFromEuler === 'function') {
+    syncViewMatrixFromEuler();
+  }
+
   const banner = document.getElementById('orientation-banner');
   banner.textContent = display === 'nocenters_header'
     ? `Top: ${FACES[topIdx].prime}   |   Front: ${FACES[frontIdx].prime}`
