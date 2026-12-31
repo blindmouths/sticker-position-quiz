@@ -12,6 +12,20 @@ function isTraceMode() {
   return el && el.value === 'trace';
 }
 
+// Compute 3D position and outward normal for any sticker in STICKERS
+function getSticker3DCoords(s) {
+  const face = FACES[s.faceIdx];
+  const step = 2 / 3;
+  const cu = s.col * step;
+  const cv = s.row * step;
+  const pos = [
+    face.normal[0] + cu * face.u[0] + cv * face.v[0],
+    face.normal[1] + cu * face.u[1] + cv * face.v[1],
+    face.normal[2] + cu * face.u[2] + cv * face.v[2]
+  ];
+  return { pos, normal: face.normal };
+}
+
 // Generate random turn sequence avoiding same-face repeats (A A) and opposite-axis sandwiches (A B A)
 function generateTurnSequence(minLen, maxLen) {
   const lo = Math.max(1, parseInt(minLen, 10) || 1);
@@ -41,35 +55,41 @@ function generateTurnSequence(minLen, maxLen) {
 function applyMoveToMapping(mapping, faceIdx, quarterTurns) {
   const next = [...mapping];
   const n = FACES[faceIdx].normal;
+  const coords = STICKERS.map(getSticker3DCoords);
 
   for (let t = 0; t < quarterTurns; t++) {
     const stepCopy = [...next];
     for (let idx = 0; idx < 54; idx++) {
       const s = STICKERS[idx];
       if (s.type === 'center') continue;
-      const dot = s.pos[0] * n[0] + s.pos[1] * n[1] + s.pos[2] * n[2];
+      const { pos, normal } = coords[idx];
+      const dot = pos[0] * n[0] + pos[1] * n[1] + pos[2] * n[2];
       if (dot < 0.5) continue;
 
+      // Clockwise 90-degree rotation around outward face normal n
       const rotPos = [
-        s.pos[1] * n[2] - s.pos[2] * n[1],
-        s.pos[2] * n[0] - s.pos[0] * n[2],
-        s.pos[0] * n[1] - s.pos[1] * n[0]
+        pos[1] * n[2] - pos[2] * n[1],
+        pos[2] * n[0] - pos[0] * n[2],
+        pos[0] * n[1] - pos[1] * n[0]
       ];
       const rotNorm = [
-        s.normal[1] * n[2] - s.normal[2] * n[1],
-        s.normal[2] * n[0] - s.normal[0] * n[2],
-        s.normal[0] * n[1] - s.normal[1] * n[0]
+        normal[1] * n[2] - normal[2] * n[1],
+        normal[2] * n[0] - normal[0] * n[2],
+        normal[0] * n[1] - normal[1] * n[0]
       ];
 
-      const destIdx = STICKERS.findIndex(d =>
-        d.type === s.type &&
-        Math.abs(d.pos[0] - rotPos[0]) < 0.1 &&
-        Math.abs(d.pos[1] - rotPos[1]) < 0.1 &&
-        Math.abs(d.pos[2] - rotPos[2]) < 0.1 &&
-        Math.abs(d.normal[0] - rotNorm[0]) < 0.1 &&
-        Math.abs(d.normal[1] - rotNorm[1]) < 0.1 &&
-        Math.abs(d.normal[2] - rotNorm[2]) < 0.1
-      );
+      const destIdx = STICKERS.findIndex((d, dIdx) => {
+        if (d.type !== s.type) return false;
+        const dc = coords[dIdx];
+        return (
+          Math.abs(dc.pos[0] - rotPos[0]) < 0.1 &&
+          Math.abs(dc.pos[1] - rotPos[1]) < 0.1 &&
+          Math.abs(dc.pos[2] - rotPos[2]) < 0.1 &&
+          Math.abs(dc.normal[0] - rotNorm[0]) < 0.1 &&
+          Math.abs(dc.normal[1] - rotNorm[1]) < 0.1 &&
+          Math.abs(dc.normal[2] - rotNorm[2]) < 0.1
+        );
+      });
       if (destIdx !== -1) next[destIdx] = stepCopy[idx];
     }
   }
