@@ -1,4 +1,4 @@
-// UI Builder, Closed-Set Voice Listener, and Live State Renderer for Turning Mode
+// UI Builder, Instant Closed-Set Voice Listener, and Live State Renderer for Turning Mode
 function ensureTurningModeUI() {
   const modeSel = document.getElementById('quiz-mode');
   if (modeSel && ![...modeSel.options].some(o => o.value === 'turn')) {
@@ -230,7 +230,7 @@ function updateTurningModeUI() {
   }
 }
 
-// Continuous Voice Recognition for Turning Mode (Closed-Set Classifier)
+// Instant Continuous Voice Recognition for Turning Mode (Closed-Set Turns + "go")
 let tmRecognition = null;
 let tmListening = false;
 let tmWantListening = false;
@@ -248,11 +248,12 @@ function toggleTurnModeVoice() {
   if (!tmRecognition) {
     tmRecognition = new SR();
     tmRecognition.lang = 'en-US';
+    tmRecognition.continuous = true;
     tmRecognition.interimResults = true;
     tmRecognition.maxAlternatives = 1;
 
     if (SGL) {
-      const grammar = '#JSGF V1.0; grammar turns; public <turn> = ta | tu | ti | ra | ru | ri | ba | bu | bi | ga | gu | gi | ja | ju | ji | la | lu | li | undo | redo | go ;';
+      const grammar = '#JSGF V1.0; grammar turns; public <turn> = ta | tu | ti | ra | ru | ri | ba | bu | bi | ga | gu | gi | ja | ju | ji | la | lu | li | go ;';
       const list = new SGL();
       list.addFromString(grammar, 1);
       tmRecognition.grammars = list;
@@ -263,7 +264,7 @@ function toggleTurnModeVoice() {
       tmAppliedCountByResult = {};
       const btn = document.getElementById('tm-mic-btn');
       if (btn) { btn.classList.add('listening'); btn.textContent = 'Stop'; }
-      if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Listening (closed-set turns + undo/redo/go)...'; }
+      if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Listening (instant turns + "go")...'; }
     };
 
     tmRecognition.onend = () => {
@@ -295,12 +296,6 @@ function toggleTurnModeVoice() {
             if (act.move) {
               handleTurnModeInput(act.move);
               mappedLabels.push(moveToSyllable(act.move));
-            } else if (act.command === 'undo' && execMode === 'immediate') {
-              undoTurnModeMove();
-              mappedLabels.push('Undo');
-            } else if (act.command === 'redo' && execMode === 'immediate') {
-              redoTurnModeMove();
-              mappedLabels.push('Redo');
             } else if (act.command === 'go' && execMode === 'buffered') {
               applyBufferedTurns();
               mappedLabels.push('Go');
