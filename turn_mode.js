@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Instant Closed-Set Voice, Cross & F2L Markers
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Multi-Syllable Closed-Set Voice, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -74,7 +74,8 @@ function parseMoveNotationString(rawText) {
   return moves;
 }
 
-// Instant Closed-Set Phonetic Classifier: maps every spoken word to one of the 18 turns (Ta..Li) or "go"
+// Multi-Syllable Closed-Set Phonetic Decomposer:
+// Splits multi-syllable words (e.g., "Tega" -> Ti + Ga) and maps every CV chunk to Ta..Li, plus "apply" to execute queue
 function parseSpokenTurnSyllables(transcript) {
   const words = transcript.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
   const parsed = [];
@@ -84,84 +85,90 @@ function parseSpokenTurnSyllables(transcript) {
     if (moves.length > 0) parsed.push({ move: moves[0] });
   }
 
-  const mergedDict = {
+  function mapConsonant(onset) {
+    if (/^(th|t|d)/.test(onset)) return 'T';
+    if (/^(wr|r)/.test(onset)) return 'R';
+    if (/^b/.test(onset)) return 'B';
+    if (/^(gh|g|k|c)/.test(onset)) return 'G';
+    if (/^(ch|j)/.test(onset)) return 'J';
+    if (/^l/.test(onset)) return 'L';
+    return null;
+  }
+
+  function mapVowel(vStr, isFinalSyllable) {
+    // 'u' = oo/ou/ew/ue/ui or 'o' in open "go/to/do/lou/boo/roo/joo"
+    if (/^(oo|ou|ew|ue|ui)/.test(vStr)) return 'u';
+    if (vStr === 'o' && isFinalSyllable) return 'u';
+    if (/^u/.test(vStr)) return 'u';
+    // 'i' = ee/ea/ei/ie/y/i, or open final 'e' ("te", "re", "be", "ge", "je", "le", "tega" -> Ti+Ga)
+    if (/^(ee|ea|ei|ie|y|i)/.test(vStr)) return 'i';
+    if (vStr === 'e' && !isFinalSyllable) return 'i';
+    // 'a' = ah/uh/eh/aw/a/o (default)
+    return 'a';
+  }
+
+  // Whole-word exact phonetic overrides for irregular English spellings
+  const wordOverrides = {
+    the: ['Ta'], a: ['Ta'], uh: ['Ta'], ah: ['Ta'],
+    to: ['Tu'], too: ['Tu'], two: ['Tu'], through: ['Tu'], threw: ['Tu'], true: ['Tu'],
+    tea: ['Ti'], tee: ['Ti'], t: ['Ti'],
+    are: ['Ra'], our: ['Ra'], raw: ['Ra'], rock: ['Ra'], rot: ['Ra'], run: ['Ra'], rough: ['Ra'],
+    rue: ['Ru'], room: ['Ru'], rude: ['Ru'], roof: ['Ru'], root: ['Ru'],
+    re: ['Ri'], read: ['Ri'], reed: ['Ri'], real: ['Ri'], reach: ['Ri'],
+    bar: ['Ba'], bah: ['Ba'], but: ['Ba'], bug: ['Ba'], bus: ['Ba'], box: ['Ba'], bob: ['Ba'],
+    boo: ['Bu'], boom: ['Bu'], boot: ['Bu'], book: ['Bu'], blue: ['Bu'],
+    be: ['Bi'], bee: ['Bi'], b: ['Bi'], beat: ['Bi'], bean: ['Bi'],
+    go: ['Gu'], goo: ['Gu'], good: ['Gu'], goop: ['Gu'],
+    got: ['Ga'], god: ['Ga'], gum: ['Ga'], gun: ['Ga'], guy: ['Ga'], guard: ['Ga'],
+    gee: ['Gi'], geek: ['Gi'], gear: ['Gi'], give: ['Gi'], key: ['Gi'],
+    jeff: ['Ja'], just: ['Ja'], judge: ['Ja'], jug: ['Ja'], jump: ['Ja'], jar: ['Ja'], jaw: ['Ja'], job: ['Ja'],
+    gen: ['Ja'], gem: ['Ja'], general: ['Ja'],
+    jew: ['Ju'], joo: ['Ju'], june: ['Ju'], juice: ['Ju'], you: ['Ju'],
+    jeep: ['Ji'], jean: ['Ji'], g: ['Ji'],
+    la: ['La'], law: ['La'], lot: ['La'], love: ['La'], luck: ['La'], lunch: ['La'],
+    lou: ['Lu'], loo: ['Lu'], lieu: ['Lu'], loop: ['Lu'], look: ['Lu'], luke: ['Lu'],
+    lee: ['Li'], lea: ['Li'], lead: ['Li'], leave: ['Li'], lip: ['Li'],
     taboo: ['Ta', 'Bu'], tarry: ['Ta', 'Ri'], terry: ['Ta', 'Ri'], tully: ['Ta', 'Li'],
     ruby: ['Ru', 'Bi'], rudy: ['Ru', 'Di'], riley: ['Ri', 'Li'],
     bally: ['Ba', 'Li'], billy: ['Bi', 'Li'], bully: ['Bu', 'Li'],
     jolly: ['Ja', 'Li'], julie: ['Ju', 'Li'], gally: ['Ga', 'Li'], gully: ['Ga', 'Li']
   };
 
-  const wordOverrides = {
-    // T (White)
-    the:'Ta', this:'Ti', that:'Ta', them:'Ta', then:'Ta', there:'Ta', they:'Ta',
-    to:'Tu', too:'Tu', two:'Tu', through:'Tu', threw:'Tu', true:'Tu',
-    tea:'Ti', tee:'Ti', t:'Ti',
-
-    // R (Red)
-    are:'Ra', our:'Ra', raw:'Ra', rock:'Ra', rot:'Ra', run:'Ra', rough:'Ra', red:'Ra',
-    rue:'Ru', room:'Ru', rude:'Ru', roof:'Ru', root:'Ru',
-    re:'Ri', read:'Ri', reed:'Ri', real:'Ri', reach:'Ri',
-
-    // B (Blue)
-    bar:'Ba', bah:'Ba', but:'Ba', bug:'Ba', bus:'Ba', box:'Ba', bob:'Ba',
-    boo:'Bu', boom:'Bu', boot:'Bu', book:'Bu', blue:'Bu',
-    be:'Bi', bee:'Bi', b:'Bi', beat:'Bi', bean:'Bi',
-
-    // G (Green)
-    got:'Ga', god:'Ga', gum:'Ga', gun:'Ga', guy:'Ga', guard:'Ga',
-    goo:'Gu', good:'Gu', goop:'Gu',
-    gee:'Gi', geek:'Gi', gear:'Gi', give:'Gi', key:'Gi',
-
-    // J (Orange)
-    jeff:'Ja', just:'Ja', judge:'Ja', jug:'Ja', jump:'Ja', jar:'Ja', jaw:'Ja', job:'Ja',
-    gen:'Ja', gem:'Ja', general:'Ja',
-    jew:'Ju', joo:'Ju', june:'Ju', juice:'Ju', you:'Ju',
-    jeep:'Ji', jean:'Ji', g:'Ji',
-
-    // L (Yellow)
-    la:'La', law:'La', lot:'La', love:'La', luck:'La', lunch:'La',
-    lou:'Lu', loo:'Lu', lieu:'Lu', loop:'Lu', look:'Lu', luke:'Lu',
-    lee:'Li', lea:'Li', lead:'Li', leave:'Li', lip:'Li'
-  };
-
   for (const w of words) {
-    if (w === 'go') {
-      parsed.push({ command: 'go' });
-      continue;
-    }
-
-    if (mergedDict[w]) {
-      for (const s of mergedDict[w]) pushSyllable(s);
+    // Queue execution trigger command ("apply" / "run" / "execute" — avoids "go" colliding with Gu)
+    if (w === 'apply' || w === 'run' || w === 'execute') {
+      parsed.push({ command: 'apply' });
       continue;
     }
 
     if (wordOverrides[w]) {
-      pushSyllable(wordOverrides[w]);
+      for (const syl of wordOverrides[w]) pushSyllable(syl);
       continue;
     }
 
-    // Closed-set onset + vowel classification for any other transcribed word
-    let cons = null;
-    let rest = w;
-    if (/^(th|t|d)/.test(w))        { cons = 'T'; rest = w.replace(/^(th|t|d)/, ''); }
-    else if (/^(wr|r)/.test(w))     { cons = 'R'; rest = w.replace(/^(wr|r)/, ''); }
-    else if (/^b/.test(w))          { cons = 'B'; rest = w.slice(1); }
-    else if (/^(gh|g|k|c)/.test(w)) { cons = 'G'; rest = w.replace(/^(gh|g|k|c)/, ''); }
-    else if (/^(ch|j)/.test(w))     { cons = 'J'; rest = w.replace(/^(ch|j)/, ''); }
-    else if (/^l/.test(w))          { cons = 'L'; rest = w.slice(1); }
-
-    if (!cons) continue;
-
-    let vow = 'a';
-    if (/^(oo|ou|ew|ue|ui)/.test(rest) || /^u[^nmgbptdk]/.test(rest) || rest === 'u') {
-      vow = 'u';
-    } else if (/^(ee|ea|ei|ie|y|i)/.test(rest)) {
-      vow = 'i';
-    } else {
-      vow = 'a';
+    // Decompose multi-syllable words into sequential (consonant cluster + vowel cluster) chunks
+    // e.g. "tega" -> ["te", "ga"] -> Ti + Ga; "ragatu" -> ["ra", "ga", "tu"] -> Ra + Ga + Tu
+    const chunkRegex = /(th|wr|gh|ch|[trbgjldkc])([aeiouy]+)/g;
+    const chunks = [];
+    let match;
+    while ((match = chunkRegex.exec(w)) !== null) {
+      chunks.push({ onset: match[1], vowels: match[2] });
     }
 
-    pushSyllable(cons + vow);
+    if (chunks.length > 0) {
+      for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+        const ch = chunks[cIdx];
+        const cons = mapConsonant(ch.onset);
+        if (!cons) continue;
+        // Drop silent trailing 'e' if it's a separate dummy chunk at the end of a multi-chunk word (e.g. "jude" -> "ju" + "de")
+        if (cIdx > 0 && cIdx === chunks.length - 1 && ch.vowels === 'e' && w.endsWith('e') && chunks[cIdx - 1].vowels !== 'e') {
+          continue;
+        }
+        const isLast = cIdx === chunks.length - 1;
+        const vow = mapVowel(ch.vowels, isLast);
+        pushSyllable(cons + vow);
+      }
+    }
   }
   return parsed;
 }
