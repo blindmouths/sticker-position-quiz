@@ -14,7 +14,7 @@ let pairPieceOrder = 'corner_edge';
 
 const STORAGE_KEY = 'rubiks_prime_trainer_settings_v1';
 const SETTING_IDS = [
-  'quiz-mode', 'display-mode', 'mirror-mode', 'mirror-size-slider', 'mirror-dist-slider',
+  'quiz-mode', 'display-mode', 'cube-style', 'mirror-mode', 'mirror-size-slider', 'mirror-dist-slider',
   'scramble-target', 'orientation-mode', 'random-orient-order', 'top-prime',
   'front-prime', 'fixed-view-angle', 'piece-filter', 'session-mode',
   'deck-basis', 'show-counter', 'input-mode', 'voice-continuous',
