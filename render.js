@@ -527,7 +527,7 @@ function applyTrackballDrag(prevClientX, prevClientY, currClientX, currClientY, 
 
   // Screen-space X/Y rotation (dragging right turns right, dragging down tilts down)
   const dRotY = (1 - zWeight) * dx * 0.012;
-  const dRotX = (1 - zWeight) * (-dy) * 0.012;
+  const dRotX = (1 - zWeight) * dy * 0.012;
 
   // Steering-wheel Z-axis angle around screen center (positive = CCW in standard math, inverted for canvas Y-down)
   let dRotZ = 0;
