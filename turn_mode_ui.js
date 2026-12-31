@@ -1,6 +1,6 @@
-// UI Builder, 48kHz PCM Phonetic Landmark Trainer & Instant-Update Recognizer for Turning Mode
+// UI Builder, 16kHz Voice-Activity Capture & Whisper Dual Trainer (Single Syllables + Sequence Drills)
 function ensureTurningModeUI() {
-  loadPhoneticProfile();
+  loadWhisperPersonalProfile();
 
   const modeSel = document.getElementById('quiz-mode');
   if (modeSel && ![...modeSel.options].some(o => o.value === 'turn')) {
@@ -133,9 +133,9 @@ function ensureTurningModeUI() {
       <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap:5px;">
         <button type="button" class="btn" id="tm-undo-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="undoTurnModeMove()">Undo</button>
         <button type="button" class="btn" id="tm-redo-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="redoTurnModeMove()">Redo</button>
-        <button type="button" class="btn" id="tm-mic-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="togglePhoneticMic()">Mic</button>
-        <button type="button" class="btn" id="tm-train-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="toggleVoiceTrainerPanel()">Train</button>
-        <button type="button" class="btn" style="padding:7px 2px; font-size:0.82rem;" onclick="initTurnModeSession()">Reset</button>
+        <button type="button" class="btn" id="tm-mic-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="toggleWhisperMic()">Mic</button>
+        <button type="button" class="btn" id="tm-train-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="toggleWhisperTrainerPanel()">Train</button>
+        <button type="button" class="btn" id="tm-reset-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="initTurnModeSession()">Reset</button>
       </div>
 
       <div id="tm-feedback" style="min-height:18px; text-align:center; font-size:0.82rem; color:var(--muted);"></div>
@@ -143,16 +143,38 @@ function ensureTurningModeUI() {
       <div id="tm-quick-fix-bar" class="hidden" style="background:#18181b; border:1px solid var(--border); border-radius:6px; padding:6px; display:flex; flex-direction:column; gap:4px;"></div>
 
       <div id="tm-trainer-panel" class="hidden" style="background:#121215; border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px;">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <span style="font-size:0.82rem; font-weight:700; color:var(--text);">Phonetic Landmark Trainer (Instant)</span>
-          <label style="font-size:0.76rem; color:var(--muted); display:flex; align-items:center; gap:4px; cursor:pointer;">
-            <input type="checkbox" id="tm-train-auto" checked /> Auto-advance
-          </label>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
+          <button type="button" class="btn" id="tm-tab-single-btn" style="padding:5px; font-size:0.78rem; font-weight:700;" onclick="switchWhisperTrainerTab('single')">1. Single Syllables</button>
+          <button type="button" class="btn" id="tm-tab-seq-btn" style="padding:5px; font-size:0.78rem; font-weight:700;" onclick="switchWhisperTrainerTab('sequence')">2. Sequence Drills</button>
         </div>
-        <div style="font-size:0.75rem; color:var(--muted);">
-          Tap a syllable below to record (2–3 samples each; record both "ah" &amp; "uh" for "a"). Model updates instantly (&lt;10ms). Tap <strong>Done</strong> when finished.
+
+        <div id="tm-train-single-view" style="display:flex; flex-direction:column; gap:7px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:0.74rem; color:var(--muted);">Tap a syllable pill to record (2–3x each; tap again to pause):</span>
+            <label style="font-size:0.74rem; color:var(--muted); display:flex; align-items:center; gap:3px; cursor:pointer;">
+              <input type="checkbox" id="tm-train-auto" checked /> Auto
+            </label>
+          </div>
+          <div id="tm-train-grid" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:4px;"></div>
         </div>
-        <div id="tm-train-grid" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:4px;"></div>
+
+        <div id="tm-train-seq-view" class="hidden" style="display:flex; flex-direction:column; gap:8px; background:#18181b; border:1px solid var(--border); border-radius:6px; padding:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.74rem; color:var(--muted);">
+            <span>Speak this sequence smoothly (2–3x):</span>
+            <select id="tm-seq-len" onchange="generateNewSequenceDrill()" style="background:#121215; color:var(--text); border:1px solid var(--border); border-radius:4px; padding:2px 4px; font-size:0.72rem;">
+              <option value="2">2 syllables</option>
+              <option value="3" selected>3 syllables</option>
+              <option value="4">4 syllables</option>
+            </select>
+          </div>
+          <div id="tm-seq-prompt" style="text-align:center; font-size:1.35rem; font-weight:800; letter-spacing:2px; color:var(--accent); padding:4px 0;">Ta Ri Bu</div>
+          <div id="tm-seq-status" style="text-align:center; font-size:0.75rem; color:var(--muted);">0 recordings for this drill</div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
+            <button type="button" class="btn btn-primary" id="tm-seq-rec-btn" style="padding:6px 4px; font-size:0.78rem;" onclick="toggleSequenceDrillRecording()">Start Recording</button>
+            <button type="button" class="btn" style="padding:6px 4px; font-size:0.78rem;" onclick="generateNewSequenceDrill()">Next Sequence →</button>
+          </div>
+        </div>
+
         <div style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:var(--muted);">
           <span style="white-space:nowrap;">Mic Gate:</span>
           <input type="range" id="tm-mic-gate" min="0.02" max="0.16" step="0.005" value="0.045" style="flex:1;" />
@@ -160,10 +182,11 @@ function ensureTurningModeUI() {
             <div id="tm-vu-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.04s;"></div>
           </div>
         </div>
+
         <div style="display:grid; grid-template-columns: 1fr 1fr 0.9fr; gap:6px;">
-          <button type="button" class="btn" id="tm-clear-single-btn" style="padding:6px 4px; font-size:0.76rem;" onclick="resetSelectedPhoneticClass()">Clear Ta</button>
-          <button type="button" class="btn" style="padding:6px 4px; font-size:0.76rem;" onclick="resetAllPhoneticSamples()">Clear All</button>
-          <button type="button" class="btn btn-primary" style="padding:6px 4px; font-size:0.76rem;" onclick="toggleVoiceTrainerPanel(false)">Done</button>
+          <button type="button" class="btn" id="tm-clear-single-btn" style="padding:6px 4px; font-size:0.75rem;" onclick="clearSelectedWhisperTraining()">Clear Ta</button>
+          <button type="button" class="btn" style="padding:6px 4px; font-size:0.75rem;" onclick="clearAllWhisperTraining()">Clear All</button>
+          <button type="button" class="btn btn-primary" style="padding:6px 4px; font-size:0.75rem;" onclick="toggleWhisperTrainerPanel(false)">Done</button>
         </div>
       </div>
 
@@ -179,7 +202,8 @@ function ensureTurningModeUI() {
       </div>
     `;
     canvasEl.parentNode.insertBefore(ws, canvasEl.nextSibling);
-    renderTrainerPills();
+    renderWhisperTrainerPills();
+    generateNewSequenceDrill();
   }
 }
 
@@ -262,41 +286,121 @@ function updateTurningModeUI() {
 }
 
 // ============================================================================
-// 48kHz Raw PCM Capture + Instant-Update Phonetic Landmark Engine
+// Whisper Dual Trainer & 16kHz PCM Capture Engine
 // ============================================================================
-let phoneticAudioCtx = null;
-let phoneticMicStream = null;
-let phoneticProcessor = null;
-let isPhoneticMicRunning = false;
-let trainingTargetLabel = null;
-let lastSelectedPillLabel = ALL_VOICE_LABELS[0];
-let lastLiveLandmarks = null;
-let lastLiveMatchedLabel = null;
+let whisperAudioCtx = null;
+let whisperMicStream = null;
+let whisperProcessor = null;
+let isWhisperMicActive = false;
+let isWhisperDecoding = false;
+const whisperPendingClips = [];
+
+let trainerTabMode = 'single'; // 'single' | 'sequence'
+let singleTrainTarget = null;
+let lastSelectedSinglePill = ALL_VOICE_LABELS[0];
+let currentSequenceDrill = ['Ta', 'Ri', 'Bu'];
+let sequenceDrillCount = 0;
+let isSequenceDrillRecording = false;
+
+let lastLiveRawTranscript = null;
+let lastLiveEmbedding = null;
+let lastLiveAddedCount = 0;
+let lastLiveMatchedSyllables = [];
 let lastLiveWasBuffered = false;
 
-function renderTrainerPills() {
+function switchWhisperTrainerTab(tab) {
+  trainerTabMode = tab;
+  singleTrainTarget = null;
+  isSequenceDrillRecording = false;
+  if (isWhisperMicActive) stopWhisperMic();
+
+  const singleView = document.getElementById('tm-train-single-view');
+  const seqView = document.getElementById('tm-train-seq-view');
+  const singleBtn = document.getElementById('tm-tab-single-btn');
+  const seqBtn = document.getElementById('tm-tab-seq-btn');
+
+  if (singleView) singleView.classList.toggle('hidden', tab !== 'single');
+  if (seqView) seqView.classList.toggle('hidden', tab !== 'sequence');
+  if (singleBtn) singleBtn.style.borderColor = tab === 'single' ? '#38bdf8' : 'var(--border)';
+  if (seqBtn) seqBtn.style.borderColor = tab === 'sequence' ? '#38bdf8' : 'var(--border)';
+
+  updateSequenceDrillUI();
+  renderWhisperTrainerPills();
+}
+
+function generateNewSequenceDrill() {
+  const len = parseInt(document.getElementById('tm-seq-len')?.value || '3', 10);
+  const seq = [];
+  let prevFace = -1;
+  while (seq.length < len) {
+    const faceIdx = Math.floor(Math.random() * 6);
+    if (faceIdx === prevFace) continue;
+    prevFace = faceIdx;
+    const cons = TURN_CONSONANT_ORDER[faceIdx].c;
+    const vow = ['a', 'u', 'i'][Math.floor(Math.random() * 3)];
+    seq.push(cons + vow);
+  }
+  currentSequenceDrill = seq;
+  sequenceDrillCount = 0;
+  updateSequenceDrillUI();
+}
+
+function updateSequenceDrillUI() {
+  const promptEl = document.getElementById('tm-seq-prompt');
+  const statusEl = document.getElementById('tm-seq-status');
+  const recBtn = document.getElementById('tm-seq-rec-btn');
+  if (promptEl) promptEl.textContent = currentSequenceDrill.join(' ');
+  if (statusEl) {
+    statusEl.textContent = `${sequenceDrillCount} recording${sequenceDrillCount === 1 ? '' : 's'} for this drill`;
+  }
+  if (recBtn) {
+    recBtn.textContent = isSequenceDrillRecording && isWhisperMicActive ? 'Pause Recording' : 'Start Recording';
+  }
+}
+
+async function toggleSequenceDrillRecording() {
+  if (isSequenceDrillRecording && isWhisperMicActive) {
+    isSequenceDrillRecording = false;
+    stopWhisperMic();
+    updateSequenceDrillUI();
+    const fb = document.getElementById('tm-feedback');
+    if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Paused sequence drill recording.'; }
+    return;
+  }
+  isSequenceDrillRecording = true;
+  singleTrainTarget = null;
+  updateSequenceDrillUI();
+  const fb = document.getElementById('tm-feedback');
+  if (fb) {
+    fb.style.color = 'var(--accent)';
+    fb.textContent = `Speak "${currentSequenceDrill.join(' ')}" smoothly now...`;
+  }
+  if (!isWhisperMicActive) await startWhisperMic();
+}
+
+function renderWhisperTrainerPills() {
   const grid = document.getElementById('tm-train-grid');
   if (!grid) return;
   grid.innerHTML = ALL_VOICE_LABELS.map(lbl => {
-    const count = (phoneticSamples[lbl] || []).length;
-    const isActivelyRecording = trainingTargetLabel === lbl && isPhoneticMicRunning;
-    const isSelected = lastSelectedPillLabel === lbl;
-    const bg = isActivelyRecording ? '#0284c7' : (isSelected ? '#1e3a5f' : (count > 0 ? '#1e293b' : '#18181b'));
-    const border = isActivelyRecording ? '#38bdf8' : (isSelected ? '#60a5fa' : (count > 0 ? '#0284c7' : 'var(--border)'));
+    const count = (whisperProfile.singleEmbeddings[lbl] || []).length;
+    const isRec = singleTrainTarget === lbl && isWhisperMicActive;
+    const isSel = lastSelectedSinglePill === lbl;
+    const bg = isRec ? '#0284c7' : (isSel ? '#1e3a5f' : (count > 0 ? '#1e293b' : '#18181b'));
+    const border = isRec ? '#38bdf8' : (isSel ? '#60a5fa' : (count > 0 ? '#0284c7' : 'var(--border)'));
     const spanStyle = lbl === 'Go' ? 'grid-column: span 6;' : '';
-    return `<button type="button" onclick="selectTrainingTarget('${lbl}')" style="${spanStyle} padding:5px 2px; border-radius:5px; border:1px solid ${border}; background:${bg}; color:var(--text); font-size:0.78rem; font-weight:700; cursor:pointer;">${lbl} <span style="color:var(--accent); font-weight:400;">(${count})</span></button>`;
+    return `<button type="button" onclick="selectWhisperSingleTarget('${lbl}')" style="${spanStyle} padding:5px 2px; border-radius:5px; border:1px solid ${border}; background:${bg}; color:var(--text); font-size:0.78rem; font-weight:700; cursor:pointer;">${lbl} <span style="color:var(--accent); font-weight:400;">(${count})</span></button>`;
   }).join('');
 
   const singleBtn = document.getElementById('tm-clear-single-btn');
   if (singleBtn) {
-    const activeLbl = trainingTargetLabel || lastSelectedPillLabel || ALL_VOICE_LABELS[0];
-    const activeCount = (phoneticSamples[activeLbl] || []).length;
+    const activeLbl = singleTrainTarget || lastSelectedSinglePill || ALL_VOICE_LABELS[0];
+    const activeCount = (whisperProfile.singleEmbeddings[activeLbl] || []).length;
     singleBtn.textContent = `Clear ${activeLbl}`;
     singleBtn.disabled = activeCount === 0;
   }
 }
 
-function toggleVoiceTrainerPanel(forceOpen = null) {
+async function toggleWhisperTrainerPanel(forceOpen = null) {
   const panel = document.getElementById('tm-trainer-panel');
   const fixBar = document.getElementById('tm-quick-fix-bar');
   if (!panel) return;
@@ -304,104 +408,131 @@ function toggleVoiceTrainerPanel(forceOpen = null) {
   panel.classList.toggle('hidden', !shouldOpen);
   if (shouldOpen) {
     if (fixBar) fixBar.classList.add('hidden');
-    if (isPhoneticMicRunning) stopPhoneticMic();
-    trainingTargetLabel = null;
-    renderTrainerPills();
+    if (isWhisperMicActive) stopWhisperMic();
+    singleTrainTarget = null;
+    isSequenceDrillRecording = false;
+    await ensureWhisperTinyReady();
+    renderWhisperTrainerPills();
+    updateSequenceDrillUI();
     const fb = document.getElementById('tm-feedback');
     if (fb) {
       fb.style.color = 'var(--muted)';
-      fb.textContent = 'Tap any syllable pill below to start recording it.';
+      fb.textContent = 'Choose Single Syllables or Sequence Drills to calibrate Whisper.';
     }
   } else {
-    trainingTargetLabel = null;
-    if (isPhoneticMicRunning) stopPhoneticMic();
-    renderTrainerPills();
+    singleTrainTarget = null;
+    isSequenceDrillRecording = false;
+    if (isWhisperMicActive) stopWhisperMic();
+    renderWhisperTrainerPills();
+    updateSequenceDrillUI();
   }
 }
 
-function selectTrainingTarget(lbl) {
-  if (trainingTargetLabel === lbl && isPhoneticMicRunning) {
-    trainingTargetLabel = null;
-    stopPhoneticMic();
-    renderTrainerPills();
+async function selectWhisperSingleTarget(lbl) {
+  if (singleTrainTarget === lbl && isWhisperMicActive) {
+    singleTrainTarget = null;
+    stopWhisperMic();
+    renderWhisperTrainerPills();
     const fb = document.getElementById('tm-feedback');
-    if (fb) {
-      fb.style.color = 'var(--muted)';
-      fb.textContent = 'Paused recording. Tap a syllable pill to resume or tap Done.';
-    }
+    if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Paused recording. Tap a pill to resume or Done.'; }
     return;
   }
 
-  lastSelectedPillLabel = lbl;
-  trainingTargetLabel = lbl;
-  renderTrainerPills();
+  lastSelectedSinglePill = lbl;
+  singleTrainTarget = lbl;
+  isSequenceDrillRecording = false;
+  renderWhisperTrainerPills();
   const fb = document.getElementById('tm-feedback');
   if (fb) {
     fb.style.color = 'var(--accent)';
-    fb.textContent = `Recording "${lbl}" — speak clearly now (tap "${lbl}" again to pause)...`;
+    fb.textContent = `Recording "${lbl}" — say "${lbl}" clearly (tap again to pause)...`;
   }
-  if (!isPhoneticMicRunning) startPhoneticMic();
+  if (!isWhisperMicActive) await startWhisperMic();
 }
 
-function resetSelectedPhoneticClass() {
-  const lbl = trainingTargetLabel || lastSelectedPillLabel || ALL_VOICE_LABELS[0];
-  delete phoneticSamples[lbl];
-  savePhoneticProfile();
-  retrainPhoneticModels();
-  renderTrainerPills();
+function clearSelectedWhisperTraining() {
+  const lbl = singleTrainTarget || lastSelectedSinglePill || ALL_VOICE_LABELS[0];
+  delete whisperProfile.singleEmbeddings[lbl];
+  saveWhisperPersonalProfile();
+  renderWhisperTrainerPills();
   const fb = document.getElementById('tm-feedback');
-  if (fb) {
-    fb.style.color = 'var(--accent)';
-    fb.textContent = `Cleared "${lbl}". Tap "${lbl}" to record new samples.`;
-  }
+  if (fb) { fb.style.color = 'var(--accent)'; fb.textContent = `Cleared "${lbl}" calibration samples.`; }
 }
 
-function resetAllPhoneticSamples() {
-  trainingTargetLabel = null;
-  if (isPhoneticMicRunning) stopPhoneticMic();
-  phoneticSamples = {};
-  trainedVowelModel = null;
-  trainedConsonantModel = null;
-  savePhoneticProfile();
-  renderTrainerPills();
+function clearAllWhisperTraining() {
+  singleTrainTarget = null;
+  isSequenceDrillRecording = false;
+  if (isWhisperMicActive) stopWhisperMic();
+  resetWhisperPersonalProfile();
+  renderWhisperTrainerPills();
+  updateSequenceDrillUI();
   const fb = document.getElementById('tm-feedback');
-  if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Cleared all voice samples.'; }
+  if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Cleared all personal Whisper calibrations.'; }
 }
 
 function applyQuickVoiceCorrection(correctLabel) {
-  if (!lastLiveLandmarks) return;
-  if (!phoneticSamples[correctLabel]) phoneticSamples[correctLabel] = [];
-  phoneticSamples[correctLabel].push(lastLiveLandmarks);
-  savePhoneticProfile();
-  retrainPhoneticModels();
-  renderTrainerPills();
-
-  const hadWrongMove = Boolean(lastLiveMatchedLabel && lastLiveMatchedLabel !== 'Go');
-  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
-
-  if (correctLabel === 'Go') {
-    replaceLastVoiceMoveCleanly(lastLiveWasBuffered, hadWrongMove, null);
-    if (execMode === 'buffered') applyBufferedTurns();
-  } else {
-    const moves = parseMoveNotationString(correctLabel);
-    const replacementMove = moves.length > 0 ? moves[0] : null;
-    replaceLastVoiceMoveCleanly(lastLiveWasBuffered, hadWrongMove, replacementMove);
+  if (lastLiveRawTranscript) {
+    teachWhisperPhraseMapping(lastLiveRawTranscript, [correctLabel]);
+  }
+  if (lastLiveEmbedding && lastLiveAddedCount <= 1) {
+    if (!whisperProfile.singleEmbeddings[correctLabel]) whisperProfile.singleEmbeddings[correctLabel] = [];
+    whisperProfile.singleEmbeddings[correctLabel].push(lastLiveEmbedding);
+    saveWhisperPersonalProfile();
+    renderWhisperTrainerPills();
   }
 
-  lastLiveLandmarks = null;
-  lastLiveMatchedLabel = null;
+  // Undo any wrong move(s) from the previous voice utterance and apply the corrected syllable
+  cancelTurnModeAnim();
+  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
+  if (lastLiveWasBuffered) {
+    for (let i = 0; i < lastLiveAddedCount; i++) {
+      if (turnModeState.bufferedMoves.length > 0) turnModeState.bufferedMoves.pop();
+    }
+    if (correctLabel === 'Go') {
+      applyBufferedTurns();
+    } else {
+      const m = parseMoveNotationString(correctLabel);
+      if (m.length > 0) turnModeState.bufferedMoves.push(m[0]);
+    }
+    currentColors = recomputeBoardFromHistory();
+    updateTurningModeUI();
+    draw();
+  } else {
+    for (let i = 0; i < lastLiveAddedCount; i++) {
+      if (turnModeState.appliedMoves.length > 0) turnModeState.appliedMoves.pop();
+    }
+    const undoneColors = recomputeBoardFromHistory();
+    if (correctLabel !== 'Go') {
+      const moves = parseMoveNotationString(correctLabel);
+      if (moves.length > 0) {
+        const afterColors = applyMoveToMapping(undoneColors, moves[0].faceIdx, moves[0].turns);
+        turnModeState.appliedMoves.push(moves[0]);
+        turnModeState.redoStack = [];
+        updateTurningModeUI();
+        enqueueTurnModeAnimations([{ move: moves[0], dir: 1, beforeColors: undoneColors, afterColors }]);
+      }
+    } else {
+      currentColors = undoneColors;
+      updateTurningModeUI();
+      draw();
+    }
+  }
+
+  lastLiveRawTranscript = null;
+  lastLiveEmbedding = null;
+  lastLiveAddedCount = 0;
   const fixBar = document.getElementById('tm-quick-fix-bar');
   if (fixBar) fixBar.classList.add('hidden');
   const fb = document.getElementById('tm-feedback');
   if (fb) {
     fb.style.color = 'var(--good)';
-    fb.textContent = `Fixed → ${correctLabel} & updated model immediately!`;
+    fb.textContent = `Fixed → ${correctLabel} & learned for your voice!`;
   }
 }
 
 function showQuickFixBar(matchedLabel) {
   const fixBar = document.getElementById('tm-quick-fix-bar');
-  if (!fixBar || !lastLiveLandmarks) return;
+  if (!fixBar) return;
 
   const rows = ['a', 'u', 'i'];
   const gridHtml = rows.map(v => {
@@ -416,7 +547,7 @@ function showQuickFixBar(matchedLabel) {
 
   fixBar.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.72rem; color:var(--muted);">
-      <span>Wrong? Tap the syllable you actually said (updates model instantly):</span>
+      <span>Wrong? Tap the syllable you said (teaches Whisper immediately):</span>
       <button type="button" onclick="document.getElementById('tm-quick-fix-bar').classList.add('hidden')" style="background:none; border:none; color:var(--muted); cursor:pointer; font-size:0.8rem;">✕</button>
     </div>
     ${gridHtml}
@@ -424,51 +555,182 @@ function showQuickFixBar(matchedLabel) {
   fixBar.classList.remove('hidden');
 }
 
-function togglePhoneticMic() {
-  if (isPhoneticMicRunning) {
-    trainingTargetLabel = null;
-    stopPhoneticMic();
-    renderTrainerPills();
-    return;
-  }
-  if (!trainedVowelModel || !trainedConsonantModel) {
-    toggleVoiceTrainerPanel(true);
-    const fb = document.getElementById('tm-feedback');
-    if (fb) {
-      fb.style.color = 'var(--accent)';
-      fb.textContent = 'Record at least 2 syllables first — tap a pill below!';
+function downsampleTo16k(float32Buf, inputSampleRate) {
+  if (inputSampleRate === 16000) return float32Buf;
+  const ratio = inputSampleRate / 16000;
+  const outLength = Math.round(float32Buf.length / ratio);
+  const result = new Float32Array(outLength);
+  let offsetResult = 0;
+  let offsetBuffer = 0;
+  while (offsetResult < outLength) {
+    const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+    let accum = 0;
+    let count = 0;
+    for (let i = offsetBuffer; i < nextOffsetBuffer && i < float32Buf.length; i++) {
+      accum += float32Buf[i];
+      count++;
     }
-    return;
+    result[offsetResult] = count > 0 ? accum / count : 0;
+    offsetResult++;
+    offsetBuffer = nextOffsetBuffer;
   }
-  const panel = document.getElementById('tm-trainer-panel');
-  if (panel) panel.classList.add('hidden');
-  trainingTargetLabel = null;
-  startPhoneticMic();
+  return result;
 }
 
-async function startPhoneticMic() {
+async function processWhisperClipQueue() {
+  if (isWhisperDecoding || whisperPendingClips.length === 0) return;
+  isWhisperDecoding = true;
   const fb = document.getElementById('tm-feedback');
+
+  while (whisperPendingClips.length > 0) {
+    const clip16k = whisperPendingClips.shift();
+    try {
+      const { text, embedding } = await transcribeAndEmbedWithWhisper(clip16k);
+      if (!isTurningMode()) break;
+
+      const visibleText = text.replace(/\[[^\]]*\]|\([^)]*\)/g, '').trim();
+
+      // Mode A: Single-Syllable Training active
+      if (singleTrainTarget) {
+        if (embedding) {
+          if (!whisperProfile.singleEmbeddings[singleTrainTarget]) {
+            whisperProfile.singleEmbeddings[singleTrainTarget] = [];
+          }
+          whisperProfile.singleEmbeddings[singleTrainTarget].push(embedding);
+        }
+        if (visibleText) {
+          teachWhisperPhraseMapping(visibleText, [singleTrainTarget]);
+        }
+        saveWhisperPersonalProfile();
+
+        const savedLbl = singleTrainTarget;
+        const autoAdv = document.getElementById('tm-train-auto')?.checked;
+        if (autoAdv) {
+          const idx = ALL_VOICE_LABELS.indexOf(savedLbl);
+          singleTrainTarget = ALL_VOICE_LABELS[(idx + 1) % ALL_VOICE_LABELS.length];
+          lastSelectedSinglePill = singleTrainTarget;
+        }
+        renderWhisperTrainerPills();
+        if (fb) {
+          fb.style.color = 'var(--good)';
+          const heardPart = visibleText ? ` (Whisper heard "${visibleText}")` : '';
+          fb.textContent = autoAdv
+            ? `Trained "${savedLbl}"${heardPart}! Next: say "${singleTrainTarget}"...`
+            : `Trained "${savedLbl}"${heardPart} — tap again to pause or Done.`;
+        }
+        continue;
+      }
+
+      // Mode B: Sequence Drill Training active
+      if (isSequenceDrillRecording) {
+        if (visibleText) {
+          teachWhisperPhraseMapping(visibleText, currentSequenceDrill);
+        }
+        sequenceDrillCount++;
+        updateSequenceDrillUI();
+        if (fb) {
+          fb.style.color = 'var(--good)';
+          fb.textContent = `Learned "${visibleText || '(audio)'}" → ${currentSequenceDrill.join(' ')}`;
+        }
+        continue;
+      }
+
+      // Mode C: Live Execution
+      const actions = resolveUtteranceWithPersonalWhisper(visibleText, embedding);
+      if (actions.length === 0) {
+        if (visibleText && fb) {
+          fb.style.color = 'var(--muted)';
+          fb.textContent = `Whisper heard "${visibleText}" — tap what you said to teach it:`;
+          lastLiveRawTranscript = visibleText;
+          lastLiveEmbedding = embedding;
+          lastLiveAddedCount = 0;
+          showQuickFixBar(null);
+        }
+        continue;
+      }
+
+      const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
+      const labels = [];
+      let movesAdded = 0;
+
+      for (const act of actions) {
+        if (act.move) {
+          handleTurnModeInput(act.move);
+          labels.push(act.label);
+          movesAdded++;
+        } else if (act.command === 'go' && execMode === 'buffered') {
+          applyBufferedTurns();
+          labels.push('Go');
+        }
+      }
+
+      lastLiveRawTranscript = visibleText;
+      lastLiveEmbedding = embedding;
+      lastLiveAddedCount = movesAdded;
+      lastLiveMatchedSyllables = labels;
+      lastLiveWasBuffered = execMode === 'buffered';
+
+      if (fb) {
+        fb.style.color = 'var(--good)';
+        const rawNote = visibleText ? `"${visibleText}" → ` : '';
+        fb.textContent = `Whisper: ${rawNote}${labels.join(' ')}`;
+      }
+      showQuickFixBar(labels.length === 1 ? labels[0] : null);
+    } catch (err) {
+      if (fb) {
+        fb.style.color = 'var(--bad)';
+        fb.textContent = 'Whisper error: ' + (err.message || err);
+      }
+    }
+  }
+  isWhisperDecoding = false;
+}
+
+async function toggleWhisperMic() {
+  if (isWhisperMicActive) {
+    singleTrainTarget = null;
+    isSequenceDrillRecording = false;
+    stopWhisperMic();
+    renderWhisperTrainerPills();
+    updateSequenceDrillUI();
+    return;
+  }
+
+  const panel = document.getElementById('tm-trainer-panel');
+  if (panel) panel.classList.add('hidden');
+  singleTrainTarget = null;
+  isSequenceDrillRecording = false;
+  await startWhisperMic();
+}
+
+async function startWhisperMic() {
+  const fb = document.getElementById('tm-feedback');
+  const btn = document.getElementById('tm-mic-btn');
+  if (btn) btn.disabled = true;
+
   try {
-    phoneticMicStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false, channelCount: 1 }
+    await ensureWhisperTinyReady();
+
+    whisperMicStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
     });
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    phoneticAudioCtx = new AudioCtx();
-    const source = phoneticAudioCtx.createMediaStreamSource(phoneticMicStream);
-    const sampleRate = phoneticAudioCtx.sampleRate;
+    whisperAudioCtx = new AudioCtx();
+    const source = whisperAudioCtx.createMediaStreamSource(whisperMicStream);
+    const sampleRate = whisperAudioCtx.sampleRate;
 
-    phoneticProcessor = phoneticAudioCtx.createScriptProcessor(1024, 1, 1);
+    whisperProcessor = whisperAudioCtx.createScriptProcessor(2048, 1, 1);
 
-    const preRoll = [];
+    const preRollChunks = [];
     let activeChunks = [];
     let inSpeech = false;
     let silenceMs = 0;
     let voicedMs = 0;
     let noiseFloor = 0.015;
-    let calibBlocks = 15;
+    let calibBlocks = 10;
 
-    phoneticProcessor.onaudioprocess = (e) => {
-      if (!isPhoneticMicRunning) return;
+    whisperProcessor.onaudioprocess = (e) => {
+      if (!isWhisperMicActive) return;
       const input = e.inputBuffer.getChannelData(0);
       const blockMs = (input.length / sampleRate) * 1000;
 
@@ -478,7 +740,7 @@ async function startPhoneticMic() {
 
       const gateSlider = document.getElementById('tm-mic-gate');
       const minGate = gateSlider ? parseFloat(gateSlider.value) : 0.045;
-      const startThresh = Math.max(minGate, noiseFloor * 2.6);
+      const startThresh = Math.max(minGate, noiseFloor * 2.5);
       const stopThresh = startThresh * 0.65;
 
       const vu = document.getElementById('tm-vu-bar');
@@ -498,14 +760,14 @@ async function startPhoneticMic() {
         if (rms < startThresh * 0.6) {
           noiseFloor = Math.max(0.008, noiseFloor * 0.96 + rms * 0.04);
         }
-        preRoll.push(copy);
-        if (preRoll.length > 3) preRoll.shift();
+        preRollChunks.push(copy);
+        if (preRollChunks.length > 5) preRollChunks.shift();
 
         if (rms > startThresh) {
           inSpeech = true;
           silenceMs = 0;
           voicedMs = blockMs;
-          activeChunks = [...preRoll, copy];
+          activeChunks = [...preRollChunks, copy];
         }
       } else {
         activeChunks.push(copy);
@@ -517,58 +779,64 @@ async function startPhoneticMic() {
         }
 
         const totalMs = activeChunks.length * blockMs;
-        if (silenceMs >= 65 || totalMs >= 500) {
-          if (voicedMs >= 75) {
+        if (silenceMs >= 220 || totalMs >= 3500) {
+          if (voicedMs >= 85) {
             const totalSamples = activeChunks.reduce((sum, c) => sum + c.length, 0);
-            const merged = new Float32Array(totalSamples);
+            const padSamples = Math.round(sampleRate * 0.16);
+            const merged = new Float32Array(totalSamples + padSamples);
             let offset = 0;
             for (const c of activeChunks) {
               merged.set(c, offset);
               offset += c.length;
             }
-            const landmarks = extractPhoneticLandmarks(merged, sampleRate);
-            if (landmarks) onCapturedPhoneticLandmarks(landmarks);
+            const audio16k = downsampleTo16k(merged, sampleRate);
+            whisperPendingClips.push(audio16k);
+            processWhisperClipQueue();
           }
           inSpeech = false;
           activeChunks = [];
           silenceMs = 0;
           voicedMs = 0;
-          preRoll.length = 0;
+          preRollChunks.length = 0;
         }
       }
     };
 
-    source.connect(phoneticProcessor);
-    phoneticProcessor.connect(phoneticAudioCtx.destination);
+    source.connect(whisperProcessor);
+    whisperProcessor.connect(whisperAudioCtx.destination);
 
-    isPhoneticMicRunning = true;
-    const btn = document.getElementById('tm-mic-btn');
+    isWhisperMicActive = true;
     if (btn) {
+      btn.disabled = false;
       btn.classList.add('listening');
       btn.textContent = 'Stop';
     }
-    if (fb && !trainingTargetLabel) {
+    if (fb && !singleTrainTarget && !isSequenceDrillRecording) {
       fb.style.color = 'var(--muted)';
-      fb.textContent = 'Phonetic Landmark Mic active — speak individual or rapid syllables...';
+      fb.textContent = 'Calibrated Whisper listening — speak single turns or rapid bursts...';
     }
   } catch (err) {
-    if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = 'Microphone access denied or unavailable.'; }
+    if (btn) btn.disabled = false;
+    if (fb) {
+      fb.style.color = 'var(--bad)';
+      fb.textContent = 'Mic/Whisper error: ' + (err.message || err);
+    }
   }
 }
 
-function stopPhoneticMic() {
-  isPhoneticMicRunning = false;
-  if (phoneticProcessor) {
-    try { phoneticProcessor.disconnect(); } catch (e) {}
-    phoneticProcessor = null;
+function stopWhisperMic() {
+  isWhisperMicActive = false;
+  if (whisperProcessor) {
+    try { whisperProcessor.disconnect(); } catch (e) {}
+    whisperProcessor = null;
   }
-  if (phoneticMicStream) {
-    phoneticMicStream.getTracks().forEach(t => t.stop());
-    phoneticMicStream = null;
+  if (whisperMicStream) {
+    whisperMicStream.getTracks().forEach(t => t.stop());
+    whisperMicStream = null;
   }
-  if (phoneticAudioCtx) {
-    phoneticAudioCtx.close().catch(() => {});
-    phoneticAudioCtx = null;
+  if (whisperAudioCtx) {
+    whisperAudioCtx.close().catch(() => {});
+    whisperAudioCtx = null;
   }
   const btn = document.getElementById('tm-mic-btn');
   if (btn) {
@@ -577,60 +845,4 @@ function stopPhoneticMic() {
   }
   const vu = document.getElementById('tm-vu-bar');
   if (vu) vu.style.width = '0%';
-}
-
-function onCapturedPhoneticLandmarks(landmarks) {
-  if (!landmarks || !isTurningMode()) return;
-  const fb = document.getElementById('tm-feedback');
-
-  if (trainingTargetLabel) {
-    if (!phoneticSamples[trainingTargetLabel]) phoneticSamples[trainingTargetLabel] = [];
-    phoneticSamples[trainingTargetLabel].push(landmarks);
-    savePhoneticProfile();
-    retrainPhoneticModels();
-
-    const savedLbl = trainingTargetLabel;
-    const autoAdv = document.getElementById('tm-train-auto')?.checked;
-    if (autoAdv) {
-      const idx = ALL_VOICE_LABELS.indexOf(savedLbl);
-      trainingTargetLabel = ALL_VOICE_LABELS[(idx + 1) % ALL_VOICE_LABELS.length];
-      lastSelectedPillLabel = trainingTargetLabel;
-    }
-    renderTrainerPills();
-    if (fb) {
-      fb.style.color = 'var(--good)';
-      fb.textContent = autoAdv
-        ? `Saved "${savedLbl}"! Next: say "${trainingTargetLabel}"...`
-        : `Saved "${savedLbl}" (${phoneticSamples[savedLbl].length} total) — tap "${savedLbl}" to pause or Done.`;
-    }
-    return;
-  }
-
-  const pred = classifyPhoneticLandmarks(landmarks);
-  if (!pred) {
-    if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Train at least 2 syllables first.'; }
-    return;
-  }
-
-  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
-  lastLiveLandmarks = landmarks;
-  lastLiveMatchedLabel = pred.label;
-  lastLiveWasBuffered = execMode === 'buffered';
-
-  if (pred.label === 'Go') {
-    if (execMode === 'buffered') applyBufferedTurns();
-    if (fb) { fb.style.color = 'var(--good)'; fb.textContent = `Match: Go (${Math.round(pred.confidence * 100)}%)`; }
-    showQuickFixBar('Go');
-    return;
-  }
-
-  const moves = parseMoveNotationString(pred.label);
-  if (moves.length > 0) {
-    handleTurnModeInput(moves[0]);
-    if (fb) {
-      fb.style.color = 'var(--good)';
-      fb.textContent = `Match: ${pred.label} (${Math.round(pred.confidence * 100)}%)`;
-    }
-    showQuickFixBar(pred.label);
-  }
 }
