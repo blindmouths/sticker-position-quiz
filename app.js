@@ -402,6 +402,51 @@ function buildRequiredAnswersForTurn(slots) {
   return list.map((item, i) => ({ ...item, label: `Step ${i + 1} of 4: ${item.label}` }));
 }
 
+function ensureRevealControl() {
+  const feedback = document.getElementById('feedback');
+  if (!feedback || document.getElementById('reveal-answer-wrap')) return;
+  const wrap = document.createElement('div');
+  wrap.id = 'reveal-answer-wrap';
+  wrap.style.cssText = 'margin-top: 4px; text-align: center;';
+  wrap.innerHTML = `<button type="button" id="reveal-answer-btn" onclick="revealAnswer()" style="background:none; border:none; color:var(--muted); opacity:0.55; font-size:0.75rem; text-decoration:underline; cursor:pointer; padding:2px 6px;">Reveal</button>`;
+  feedback.parentNode.insertBefore(wrap, feedback.nextSibling);
+}
+
+function setRevealButtonVisible(visible) {
+  ensureRevealControl();
+  const wrap = document.getElementById('reveal-answer-wrap');
+  if (wrap) wrap.classList.toggle('hidden', !visible);
+}
+
+function revealAnswer() {
+  if (turnLocked || requiredAnswers.length === 0) return;
+  turnLocked = true;
+  setRevealButtonVisible(false);
+
+  const allAnswers = [...completedTurnAnswers, ...requiredAnswers];
+  for (const ans of requiredAnswers) {
+    if (!foundSlotsThisTurn.includes(ans.slotIdx)) {
+      foundSlotsThisTurn.push(ans.slotIdx);
+    }
+  }
+  requiredAnswers = [];
+  draw();
+
+  const feedback = document.getElementById('feedback');
+  feedback.style.color = 'var(--muted)';
+  const summary = allAnswers.map(a => `${a.number} (${a.word})`).join(' → ');
+
+  if (isTraceMode() && traceState.active) {
+    feedback.textContent = `Answer: ${summary}`;
+    const flow = document.getElementById('trace-review-flow')?.value || 'end_first';
+    const startStep = flow === 'step_first' ? 1 : traceState.sequence.length;
+    enterTraceReviewMode(startStep, flow === 'step_first');
+  } else {
+    feedback.textContent = `Answer: ${summary}`;
+    setTimeout(startTurn, 1300);
+  }
+}
+
 function startTurn() {
   turnLocked = false;
   completedTurnAnswers = [];
@@ -425,6 +470,7 @@ function startTurn() {
 
   if (sessionMode === 'deck' && deckQueue.length === 0) {
     turnLocked = true;
+    setRevealButtonVisible(false);
     document.getElementById('status-bar').textContent = `Completed: ${completedCount} / ${deckTotal} — Finished!`;
     document.getElementById('prompt-label').textContent = 'All items in this set completed!';
     document.getElementById('feedback').style.color = 'var(--good)';
@@ -522,6 +568,7 @@ function startTurn() {
   }
 
   requiredAnswers = buildRequiredAnswersForTurn(targetSlotIndices);
+  setRevealButtonVisible(true);
 
   updatePromptLabel();
   draw();
@@ -606,6 +653,7 @@ function handleSolvedAnswerMatch(matched) {
   }
 
   turnLocked = true;
+  setRevealButtonVisible(false);
   completedCount++;
   updateStatusBar();
   feedback.style.color = 'var(--good)';
