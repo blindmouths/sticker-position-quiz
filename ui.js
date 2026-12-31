@@ -1,4 +1,4 @@
-// Dynamic UI Controls, Factor Filter Matrix, and Settings Persistence
+// Dynamic UI Controls, Trace Settings, Factor Filter Matrix, and Settings Persistence
 const PRIME_FACES_ORDERED = [
   { prime: 2,  name: 'White',  rgb: '255, 255, 255' },
   { prime: 3,  name: 'Red',    rgb: '185, 0, 0' },
@@ -17,7 +17,8 @@ const SETTING_IDS = [
   'quiz-mode', 'display-mode', 'mirror-mode', 'mirror-size-slider', 'mirror-dist-slider',
   'scramble-target', 'orientation-mode', 'random-orient-order', 'top-prime',
   'front-prime', 'fixed-view-angle', 'piece-filter', 'session-mode',
-  'deck-basis', 'show-counter', 'input-mode', 'voice-continuous'
+  'deck-basis', 'show-counter', 'input-mode', 'voice-continuous',
+  'trace-len-min', 'trace-len-max', 'trace-cue-highlight', 'trace-cue-text', 'trace-review-flow'
 ];
 
 function stickerMatchesRules(num, rules) {
@@ -46,14 +47,14 @@ function getPoolForPieceAndRules(pieceFilter, useFactors, rules) {
     .filter(item => item.s.type === 'corner' && (!useFactors || stickerMatchesRules(item.s.number, rules)))
     .map(item => item.idx);
 
-  if (pieceFilter === 'edges') return { items: edges, valid: edges.length > 0, countText: `${edges.length} edge${edges.length === 1 ? '' : 's'}` };
-  if (pieceFilter === 'corners') return { items: corners, valid: corners.length > 0, countText: `${corners.length} corner${corners.length === 1 ? '' : 's'}` };
+  if (pieceFilter === 'edges') return { items: edges, corners, edges, valid: edges.length > 0, countText: `${edges.length} edge${edges.length === 1 ? '' : 's'}` };
+  if (pieceFilter === 'corners') return { items: corners, corners, edges, valid: corners.length > 0, countText: `${corners.length} corner${corners.length === 1 ? '' : 's'}` };
   if (pieceFilter === 'pair') {
     const pairCount = Math.min(corners.length, edges.length);
     return { corners, edges, valid: pairCount > 0, countText: `${pairCount} pair${pairCount === 1 ? '' : 's'} (${corners.length}C, ${edges.length}E)` };
   }
   const both = [...edges, ...corners];
-  return { items: both, valid: both.length > 0, countText: `${both.length} sticker${both.length === 1 ? '' : 's'}` };
+  return { items: both, corners, edges, valid: both.length > 0, countText: `${both.length} sticker${both.length === 1 ? '' : 's'}` };
 }
 
 function ensureDynamicUI() {
@@ -75,18 +76,72 @@ function ensureDynamicUI() {
       <select id="quiz-mode" onchange="onSettingsChange()">
         <option value="identify">Identify Sticker (Type or Speak)</option>
         <option value="find">Find on Cube (Tap Sticker)</option>
+        <option value="trace">Trace Sequences (Turn Notation)</option>
       </select>
     `;
     displayGroup.parentNode.insertBefore(modeGroup, displayGroup);
   }
 
+  if (displayGroup && !document.getElementById('trace-settings-group')) {
+    const tGroup = document.createElement('div');
+    tGroup.className = 'control-group hidden';
+    tGroup.id = 'trace-settings-group';
+    tGroup.style.gridColumn = '1 / -1';
+    tGroup.innerHTML = `
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; background:#121215; padding:8px; border-radius:8px; border:1px solid var(--border);">
+        <div class="control-group">
+          <label>Sequence Length (Min–Max)</label>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <input type="number" id="trace-len-min" min="1" max="99" value="2" style="width:100%; background:#18181b; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px;" onchange="onTraceLengthChange()" />
+            <span style="color:var(--muted);">to</span>
+            <input type="number" id="trace-len-max" min="1" max="99" value="4" style="width:100%; background:#18181b; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px;" onchange="onTraceLengthChange()" />
+          </div>
+        </div>
+        <div class="control-group">
+          <label>Position Highlight</label>
+          <select id="trace-cue-highlight" onchange="onTraceCueChange()">
+            <option value="on">Highlighted on Cube</option>
+            <option value="off">No Highlight</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <label>Written Position Cue</label>
+          <select id="trace-cue-text" onchange="onTraceCueChange()">
+            <option value="none">None (Highlight Only)</option>
+            <option value="number">Number Only</option>
+            <option value="word">Mnemonic Only</option>
+            <option value="both">Number + Mnemonic</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <label>Post-Answer Review</label>
+          <select id="trace-review-flow" onchange="saveSettings()">
+            <option value="end_first">Jump to End (Optional Step-Through)</option>
+            <option value="step_first">Always Step Through Turns</option>
+          </select>
+        </div>
+      </div>
+    `;
+    displayGroup.parentNode.insertBefore(tGroup, displayGroup.nextSibling);
+  }
+
   const pieceSel = document.getElementById('piece-filter');
   const pieceGroup = pieceSel ? pieceSel.closest('.control-group') : null;
   if (pieceSel && ![...pieceSel.options].some(o => o.value === 'pair')) {
-    const opt = document.createElement('option');
-    opt.value = 'pair';
-    opt.textContent = 'Corner + Edge Pair (24)';
-    pieceSel.appendChild(opt);
+    const extraOpts = [
+      { value: 'pair',         text: '1 Corner + 1 Edge' },
+      { value: 'two_corners',  text: '2 Corners' },
+      { value: 'two_edges',    text: '2 Edges' },
+      { value: 'corner_any',   text: '1 Corner + 1 Any' },
+      { value: 'edge_any',     text: '1 Edge + 1 Any' },
+      { value: 'two_any',      text: '2 Stickers (Any Type)' }
+    ];
+    for (const o of extraOpts) {
+      const opt = document.createElement('option');
+      opt.value = o.value;
+      opt.textContent = o.text;
+      pieceSel.appendChild(opt);
+    }
   }
 
   if (pieceGroup && !document.getElementById('toggle-factor-btn')) {
@@ -200,6 +255,14 @@ function ensureDynamicUI() {
   const canvasEl = document.getElementById('cubeCanvas');
   if (!group || !mirrorSel || !canvasEl) return;
 
+  if (!document.getElementById('trace-review-bar')) {
+    const revBar = document.createElement('div');
+    revBar.id = 'trace-review-bar';
+    revBar.className = 'hidden';
+    revBar.style.cssText = 'width: 100%; max-width: 380px; margin: 4px 0 8px 0; background: var(--panel); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); text-align: center;';
+    canvasEl.parentNode.insertBefore(revBar, canvasEl.nextSibling);
+  }
+
   const existingBox = document.getElementById('mirror-sliders-box');
   if (existingBox) existingBox.remove();
 
@@ -245,12 +308,51 @@ function ensureDynamicUI() {
   canvasEl.parentNode.insertBefore(box, canvasEl.nextSibling);
 }
 
+function onTraceLengthChange() {
+  const minEl = document.getElementById('trace-len-min');
+  const maxEl = document.getElementById('trace-len-max');
+  if (!minEl || !maxEl) return;
+  let lo = Math.max(1, parseInt(minEl.value, 10) || 1);
+  let hi = Math.max(lo, parseInt(maxEl.value, 10) || lo);
+  minEl.value = lo;
+  maxEl.value = hi;
+  onSettingsChange();
+}
+
+function onTraceCueChange() {
+  const hlEl = document.getElementById('trace-cue-highlight');
+  const txtEl = document.getElementById('trace-cue-text');
+  if (hlEl && txtEl && hlEl.value === 'off' && txtEl.value === 'none') {
+    txtEl.value = 'number';
+  }
+  saveSettings();
+  if (typeof isTraceMode === 'function' && isTraceMode() && traceState.active) {
+    updatePromptLabel();
+    renderTraceReviewBar();
+    draw();
+  }
+}
+
+function isPieceOptionValid(optVal, pool) {
+  if (optVal === 'edges') return pool.edges.length >= 1;
+  if (optVal === 'corners') return pool.corners.length >= 1;
+  if (optVal === 'both') return pool.items.length >= 1;
+  if (optVal === 'pair') return pool.corners.length >= 1 && pool.edges.length >= 1;
+  if (optVal === 'two_corners') return pool.corners.length >= 2;
+  if (optVal === 'two_edges') return pool.edges.length >= 2;
+  if (optVal === 'corner_any') return pool.corners.length >= 1 && pool.items.length >= 2;
+  if (optVal === 'edge_any') return pool.edges.length >= 1 && pool.items.length >= 2;
+  if (optVal === 'two_any') return pool.items.length >= 2;
+  return pool.items.length >= 1;
+}
+
 function toggleFactorFilter() {
   factorFilterEnabled = !factorFilterEnabled;
   if (factorFilterEnabled) {
     const pieceSel = document.getElementById('piece-filter');
-    if (pieceSel && !getPoolForPieceAndRules(pieceSel.value, true, factorRules).valid) {
-      const fallback = ['both', 'edges', 'corners', 'pair'].find(v => getPoolForPieceAndRules(v, true, factorRules).valid);
+    const pool = getPoolForPieceAndRules('both', true, factorRules);
+    if (pieceSel && !isPieceOptionValid(pieceSel.value, pool)) {
+      const fallback = [...pieceSel.options].map(o => o.value).find(v => isPieceOptionValid(v, pool));
       if (fallback) pieceSel.value = fallback;
     }
   }
@@ -261,7 +363,8 @@ function toggleFactorFilter() {
 function setFactorRule(prime, rule) {
   const pieceFilter = document.getElementById('piece-filter').value;
   const candidate = { ...factorRules, [prime]: rule };
-  if (!getPoolForPieceAndRules(pieceFilter, true, candidate).valid) return;
+  const pool = getPoolForPieceAndRules('both', true, candidate);
+  if (!isPieceOptionValid(pieceFilter, pool)) return;
   factorRules = candidate;
   syncFactorFilterUI();
   onSettingsChange();
@@ -278,6 +381,7 @@ function syncFactorFilterUI() {
   const container = document.getElementById('factor-filter-group');
   const pieceSel = document.getElementById('piece-filter');
   const pieceFilter = pieceSel ? pieceSel.value : 'both';
+  const traceActive = typeof isTraceMode === 'function' && isTraceMode();
 
   if (fBtn) {
     fBtn.textContent = factorFilterEnabled ? 'Factors: On' : 'Factors: Off';
@@ -286,10 +390,17 @@ function syncFactorFilterUI() {
     fBtn.style.borderColor = factorFilterEnabled ? '#0284c7' : '';
   }
 
+  const basePool = getPoolForPieceAndRules('both', factorFilterEnabled, factorRules);
   if (pieceSel) {
+    const twoPieceVals = ['two_corners', 'two_edges', 'corner_any', 'edge_any', 'two_any'];
     [...pieceSel.options].forEach(opt => {
-      opt.disabled = factorFilterEnabled && !getPoolForPieceAndRules(opt.value, true, factorRules).valid;
+      const hideInNonTrace = !traceActive && twoPieceVals.includes(opt.value);
+      opt.hidden = hideInNonTrace;
+      opt.disabled = hideInNonTrace || (factorFilterEnabled && !isPieceOptionValid(opt.value, basePool));
     });
+    if (!traceActive && twoPieceVals.includes(pieceSel.value)) {
+      pieceSel.value = 'pair';
+    }
   }
 
   if (!container) return;
@@ -309,7 +420,8 @@ function syncFactorFilterUI() {
         btn.disabled = false;
       } else {
         const testRules = { ...factorRules, [prime]: rule };
-        btn.disabled = !getPoolForPieceAndRules(pieceFilter, true, testRules).valid;
+        const testPool = getPoolForPieceAndRules('both', true, testRules);
+        btn.disabled = !isPieceOptionValid(pieceFilter, testPool);
       }
     });
   });
@@ -372,7 +484,8 @@ function loadSettings() {
       if (el && data[id] !== undefined) el.value = data[id];
     }
     const pieceSel = document.getElementById('piece-filter');
-    if (pieceSel && !getPoolForPieceAndRules(pieceSel.value, factorFilterEnabled, factorRules).valid) {
+    const pool = getPoolForPieceAndRules('both', factorFilterEnabled, factorRules);
+    if (pieceSel && !isPieceOptionValid(pieceSel.value, pool)) {
       factorFilterEnabled = false;
     }
 
