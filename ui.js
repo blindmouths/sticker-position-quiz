@@ -1,4 +1,4 @@
-// Dynamic UI Controls, Trace Settings, Factor Filter Matrix, and Settings Persistence
+// Dynamic UI Controls, Trace & Turning Settings, Factor Filter Matrix, and Persistence
 const PRIME_FACES_ORDERED = [
   { prime: 2,  name: 'White',  rgb: '255, 255, 255' },
   { prime: 3,  name: 'Red',    rgb: '185, 0, 0' },
@@ -18,7 +18,9 @@ const SETTING_IDS = [
   'scramble-target', 'orientation-mode', 'random-orient-order', 'top-prime',
   'front-prime', 'fixed-view-angle', 'piece-filter', 'session-mode',
   'deck-basis', 'show-counter', 'input-mode', 'voice-continuous',
-  'trace-len-min', 'trace-len-max', 'trace-cue-highlight', 'trace-cue-text', 'trace-review-flow', 'trace-turn-anim'
+  'trace-len-min', 'trace-len-max', 'trace-cue-highlight', 'trace-cue-text', 'trace-review-flow', 'trace-turn-anim',
+  'tm-start-mode', 'tm-exec-mode', 'tm-batch-style', 'tm-anim', 'tm-notation',
+  'tm-show-scramble', 'tm-show-moves', 'tm-cross-color', 'tm-mark-cross', 'tm-mark-f2l'
 ];
 
 function stickerMatchesRules(num, rules) {
@@ -80,6 +82,10 @@ function ensureDynamicUI() {
       </select>
     `;
     displayGroup.parentNode.insertBefore(modeGroup, displayGroup);
+  }
+
+  if (typeof ensureTurningModeUI === 'function') {
+    ensureTurningModeUI();
   }
 
   if (displayGroup && !document.getElementById('trace-settings-group')) {
@@ -259,7 +265,10 @@ function ensureDynamicUI() {
   }
 
   const group = document.getElementById('full-cube-mirror-group');
-    if (group && !document.getElementById('cube-style-group')) {
+  const canvasEl = document.getElementById('cubeCanvas');
+  if (!group || !mirrorSel || !canvasEl) return;
+
+  if (group && !document.getElementById('cube-style-group')) {
     const styleGroup = document.createElement('div');
     styleGroup.className = 'control-group hidden';
     styleGroup.id = 'cube-style-group';
@@ -272,8 +281,6 @@ function ensureDynamicUI() {
     `;
     group.parentNode.insertBefore(styleGroup, group);
   }
-  const canvasEl = document.getElementById('cubeCanvas');
-  if (!group || !mirrorSel || !canvasEl) return;
 
   if (!document.getElementById('trace-review-bar')) {
     const revBar = document.createElement('div');
