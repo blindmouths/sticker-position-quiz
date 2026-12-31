@@ -1,4 +1,4 @@
-// UI Builder, Local WebAudio Acoustic Trainer & Fast Single-Syllable Detector for Turning Mode
+// UI Builder, Local WebAudio Acoustic Trainer & Noise-Resistant Detector for Turning Mode
 function ensureTurningModeUI() {
   loadAcousticTemplates();
 
@@ -147,10 +147,14 @@ function ensureTurningModeUI() {
             <input type="checkbox" id="tm-train-auto" checked /> Auto-advance
           </label>
         </div>
-        <div style="font-size:0.76rem; color:var(--muted);">
-          Tap a syllable below and say it clearly once (record 2–3 samples per syllable; for "a" syllables you can record both "ah" and "uh").
+        <div style="font-size:0.75rem; color:var(--muted);">
+          Speak at normal volume close to mic (2–3 samples per syllable; record both "ah" and "uh" for "a" buttons). Raise threshold if room noise triggers the green bar.
         </div>
         <div id="tm-train-grid" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:4px;"></div>
+        <div style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:var(--muted);">
+          <span style="white-space:nowrap;">Mic Gate:</span>
+          <input type="range" id="tm-mic-gate" min="0.03" max="0.18" step="0.005" value="0.055" style="flex:1;" />
+        </div>
         <div style="display:flex; align-items:center; gap:6px;">
           <div style="flex:1; height:6px; background:#27272a; border-radius:3px; overflow:hidden;">
             <div id="tm-vu-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.04s;"></div>
@@ -256,7 +260,7 @@ function updateTurningModeUI() {
 }
 
 // ============================================================================
-// WebAudio Real-Time Syllable Capture & Training Engine (Fast 4-frame window)
+// WebAudio Real-Time Syllable Capture & Training Engine (Noise-Gated)
 // ============================================================================
 let audioCtx = null;
 let micStream = null;
@@ -350,15 +354,16 @@ function toggleAcousticMic() {
 async function startAcousticEngine() {
   const fb = document.getElementById('tm-feedback');
   try {
+    // Disable autoGainControl so browser doesn't distort consonant-to-vowel spectral shape
     micStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
     });
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     audioCtx = new AudioCtx();
     const source = audioCtx.createMediaStreamSource(micStream);
     analyserNode = audioCtx.createAnalyser();
-    analyserNode.fftSize = 512;
-    analyserNode.smoothingTimeConstant = 0.25;
+    analyserNode.fftSize = 1024;
+    analyserNode.smoothingTimeConstant = 0.15;
     source.connect(analyserNode);
 
     isMicRunning = true;
@@ -370,11 +375,12 @@ async function startAcousticEngine() {
 
     const preRoll = [];
     let capturedFrames = [];
+    let voicedFrames = 0;
     let inSyllable = false;
     let silenceFrames = 0;
     let cooldownFrames = 0;
-    let noiseFloor = 0.015;
-    let calibrationFrames = 15;
+    let noiseFloor = 0.025;
+    let calibrationFrames = 20;
 
     function processAudioFrame() {
       if (!isMicRunning || !analyserNode) return;
@@ -388,13 +394,22 @@ async function startAcousticEngine() {
       }
       const rms = Math.sqrt(sumSq / timeData.length);
 
-      const vu = document.getElementById('tm-vu-bar');
-      if (vu) vu.style.width = `${Math.min(100, Math.round(rms * 450))}%`;
+      const gateSlider = document.getElementById('tm-mic-gate');
+      const minGate = gateSlider ? parseFloat(gateSlider.value) : 0.055;
+      const startThresh = Math.max(minGate, noiseFloor * 2.8);
+      const stopThresh = startThresh * 0.65;
 
-      const bands = new Array(24).fill(0);
-      for (let b = 0; b < 24; b++) {
-        const lo = Math.floor(2 + Math.pow(b / 24, 1.55) * 115);
-        const hi = Math.max(lo + 1, Math.floor(2 + Math.pow((b + 1) / 24, 1.55) * 115));
+      const vu = document.getElementById('tm-vu-bar');
+      if (vu) {
+        vu.style.width = `${Math.min(100, Math.round(rms * 400))}%`;
+        vu.style.background = rms > startThresh ? '#22c55e' : '#52525b';
+      }
+
+      // 28 frequency bands spanning ~140Hz to ~7kHz (captures fricative/plosive bursts + vowel formants)
+      const bands = new Array(28).fill(0);
+      for (let b = 0; b < 28; b++) {
+        const lo = Math.floor(3 + Math.pow(b / 28, 1.45) * 165);
+        const hi = Math.max(lo + 1, Math.floor(3 + Math.pow((b + 1) / 28, 1.45) * 165));
         let acc = 0;
         for (let k = lo; k < hi && k < freqData.length; k++) acc += freqData[k];
         bands[b] = acc / (hi - lo);
@@ -413,39 +428,40 @@ async function startAcousticEngine() {
         return;
       }
 
-      const startThresh = Math.max(0.028, noiseFloor * 2.4);
-      const stopThresh = Math.max(0.018, noiseFloor * 1.65);
-
       if (!inSyllable) {
-        if (rms < startThresh * 0.7) {
-          noiseFloor = noiseFloor * 0.97 + rms * 0.03;
+        if (rms < startThresh * 0.6) {
+          noiseFloor = Math.max(0.015, noiseFloor * 0.96 + rms * 0.04);
         }
         preRoll.push(bands);
-        if (preRoll.length > 4) preRoll.shift();
+        if (preRoll.length > 3) preRoll.shift();
 
         if (rms > startThresh) {
           inSyllable = true;
           silenceFrames = 0;
+          voicedFrames = 1;
           capturedFrames = [...preRoll, bands];
         }
       } else {
         capturedFrames.push(bands);
-        if (rms < stopThresh) {
-          silenceFrames++;
-        } else {
+        if (rms > stopThresh) {
+          voicedFrames++;
           silenceFrames = 0;
+        } else {
+          silenceFrames++;
         }
 
-        // Fast 4-frame (~65ms) end-of-syllable trigger for instant response
-        if ((silenceFrames >= 4 && capturedFrames.length >= 6) || capturedFrames.length >= 26) {
-          const fp = extractSyllableFingerprint(capturedFrames);
+        if ((silenceFrames >= 4 && capturedFrames.length >= 7) || capturedFrames.length >= 26) {
+          // Require at least 6 genuinely loud frames (~100ms) so transient clicks/taps are completely ignored
+          if (voicedFrames >= 6) {
+            const fp = extractSyllableFingerprint(capturedFrames);
+            if (fp) onCapturedSyllableFingerprint(fp);
+          }
           inSyllable = false;
           capturedFrames = [];
+          voicedFrames = 0;
           silenceFrames = 0;
           preRoll.length = 0;
-          // Brief 5-frame (~80ms) cooldown prevents echo re-triggers while allowing rapid bursts
-          cooldownFrames = 5;
-          onCapturedSyllableFingerprint(fp);
+          cooldownFrames = 6;
         }
       }
 
@@ -509,10 +525,13 @@ function onCapturedSyllableFingerprint(fp) {
   }
 
   const match = classifySyllableFingerprint(fp);
-  if (!match || match.confidence < 0.62) {
+  // Require both strong similarity (>= 0.74) and clear separation from runner-up (>= 0.025) so noise is rejected
+  if (!match || match.confidence < 0.74 || match.margin < 0.025) {
     if (fb) {
       fb.style.color = 'var(--muted)';
-      fb.textContent = match ? `Low confidence (${match.label} ${Math.round(match.confidence * 100)}%)` : 'No trained voice samples yet.';
+      fb.textContent = match
+        ? `Ignored ambiguous sound (${match.label} ${Math.round(match.confidence * 100)}%)`
+        : 'No trained voice samples yet.';
     }
     return;
   }
