@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Closed-Set Voice, Cross & F2L Markers
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Instant Closed-Set Voice, Cross & F2L Markers
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -74,7 +74,7 @@ function parseMoveNotationString(rawText) {
   return moves;
 }
 
-// Closed-Set Phonetic Classifier: maps every spoken word to one of the 18 turns (Ta..Li) or commands (undo/redo/go)
+// Instant Closed-Set Phonetic Classifier: maps every spoken word to one of the 18 turns (Ta..Li) or "go"
 function parseSpokenTurnSyllables(transcript) {
   const words = transcript.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
   const parsed = [];
@@ -92,36 +92,43 @@ function parseSpokenTurnSyllables(transcript) {
   };
 
   const wordOverrides = {
+    // T (White)
     the:'Ta', this:'Ti', that:'Ta', them:'Ta', then:'Ta', there:'Ta', they:'Ta',
     to:'Tu', too:'Tu', two:'Tu', through:'Tu', threw:'Tu', true:'Tu',
     tea:'Ti', tee:'Ti', t:'Ti',
 
-    are:'Ra', our:'Ra', raw:'Ra', rock:'Ra', rot:'Ra', run:'Ra', rough:'Ra',
+    // R (Red)
+    are:'Ra', our:'Ra', raw:'Ra', rock:'Ra', rot:'Ra', run:'Ra', rough:'Ra', red:'Ra',
     rue:'Ru', room:'Ru', rude:'Ru', roof:'Ru', root:'Ru',
     re:'Ri', read:'Ri', reed:'Ri', real:'Ri', reach:'Ri',
 
+    // B (Blue)
     bar:'Ba', bah:'Ba', but:'Ba', bug:'Ba', bus:'Ba', box:'Ba', bob:'Ba',
     boo:'Bu', boom:'Bu', boot:'Bu', book:'Bu', blue:'Bu',
     be:'Bi', bee:'Bi', b:'Bi', beat:'Bi', bean:'Bi',
 
+    // G (Green)
     got:'Ga', god:'Ga', gum:'Ga', gun:'Ga', guy:'Ga', guard:'Ga',
     goo:'Gu', good:'Gu', goop:'Gu',
     gee:'Gi', geek:'Gi', gear:'Gi', give:'Gi', key:'Gi',
 
+    // J (Orange)
     jeff:'Ja', just:'Ja', judge:'Ja', jug:'Ja', jump:'Ja', jar:'Ja', jaw:'Ja', job:'Ja',
     gen:'Ja', gem:'Ja', general:'Ja',
     jew:'Ju', joo:'Ju', june:'Ju', juice:'Ju', you:'Ju',
     jeep:'Ji', jean:'Ji', g:'Ji',
 
+    // L (Yellow)
     la:'La', law:'La', lot:'La', love:'La', luck:'La', lunch:'La',
     lou:'Lu', loo:'Lu', lieu:'Lu', loop:'Lu', look:'Lu', luke:'Lu',
     lee:'Li', lea:'Li', lead:'Li', leave:'Li', lip:'Li'
   };
 
   for (const w of words) {
-    if (w === 'undo' || w === 'undue') { parsed.push({ command: 'undo' }); continue; }
-    if (w === 'redo')                  { parsed.push({ command: 'redo' }); continue; }
-    if (w === 'go')                    { parsed.push({ command: 'go' });   continue; }
+    if (w === 'go') {
+      parsed.push({ command: 'go' });
+      continue;
+    }
 
     if (mergedDict[w]) {
       for (const s of mergedDict[w]) pushSyllable(s);
@@ -133,6 +140,7 @@ function parseSpokenTurnSyllables(transcript) {
       continue;
     }
 
+    // Closed-set onset + vowel classification for any other transcribed word
     let cons = null;
     let rest = w;
     if (/^(th|t|d)/.test(w))        { cons = 'T'; rest = w.replace(/^(th|t|d)/, ''); }
