@@ -1,4 +1,4 @@
-// UI Builder, Local WebAudio Acoustic Trainer & Noise-Resistant Detector for Turning Mode
+// UI Builder, 2-Stage Acoustic Trainer & Live Self-Correcting Detector for Turning Mode
 function ensureTurningModeUI() {
   loadAcousticTemplates();
 
@@ -140,6 +140,8 @@ function ensureTurningModeUI() {
 
       <div id="tm-feedback" style="min-height:18px; text-align:center; font-size:0.82rem; color:var(--muted);"></div>
 
+      <div id="tm-quick-fix-bar" class="hidden" style="background:#18181b; border:1px solid var(--border); border-radius:6px; padding:5px 6px; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:4px;"></div>
+
       <div id="tm-trainer-panel" class="hidden" style="background:#121215; border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <span style="font-size:0.82rem; font-weight:700; color:var(--text);">Local Voice Trainer</span>
@@ -148,7 +150,7 @@ function ensureTurningModeUI() {
           </label>
         </div>
         <div style="font-size:0.75rem; color:var(--muted);">
-          Speak at normal volume close to mic (2–3 samples per syllable; record both "ah" and "uh" for "a" buttons). Raise threshold if room noise triggers the green bar.
+          Speak clearly at normal volume (2–3 samples per syllable; record both "ah" and "uh" for "a" buttons).
         </div>
         <div id="tm-train-grid" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:4px;"></div>
         <div style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:var(--muted);">
@@ -260,7 +262,7 @@ function updateTurningModeUI() {
 }
 
 // ============================================================================
-// WebAudio Real-Time Syllable Capture & Training Engine (Noise-Gated)
+// WebAudio Real-Time Syllable Capture & Self-Correcting Training Engine
 // ============================================================================
 let audioCtx = null;
 let micStream = null;
@@ -268,6 +270,8 @@ let analyserNode = null;
 let acousticLoopId = null;
 let isMicRunning = false;
 let trainingTargetLabel = null;
+let lastLiveFingerprint = null;
+let lastLiveMatchedLabel = null;
 
 function renderTrainerPills() {
   const grid = document.getElementById('tm-train-grid');
@@ -292,10 +296,12 @@ function renderTrainerPills() {
 
 function toggleVoiceTrainerPanel(forceOpen = null) {
   const panel = document.getElementById('tm-trainer-panel');
+  const fixBar = document.getElementById('tm-quick-fix-bar');
   if (!panel) return;
   const shouldOpen = forceOpen !== null ? forceOpen : panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !shouldOpen);
   if (shouldOpen) {
+    if (fixBar) fixBar.classList.add('hidden');
     if (!trainingTargetLabel) trainingTargetLabel = ALL_VOICE_LABELS[0];
     renderTrainerPills();
     if (!isMicRunning) startAcousticEngine();
@@ -336,6 +342,50 @@ function resetAllVoiceSamples() {
   if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Cleared all recorded voice samples.'; }
 }
 
+// 1-Tap Self-Correction when live mic mishears a syllable
+function applyQuickVoiceCorrection(correctLabel) {
+  if (!lastLiveFingerprint) return;
+  if (!acousticTemplates[correctLabel]) acousticTemplates[correctLabel] = [];
+  acousticTemplates[correctLabel].push(lastLiveFingerprint);
+  saveAcousticTemplates();
+  renderTrainerPills();
+
+  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
+  if (lastLiveMatchedLabel && lastLiveMatchedLabel !== 'Go') {
+    if (execMode === 'buffered') deleteBufferedTurn();
+    else undoTurnModeMove();
+  }
+
+  if (correctLabel === 'Go') {
+    if (execMode === 'buffered') applyBufferedTurns();
+  } else {
+    const moves = parseMoveNotationString(correctLabel);
+    if (moves.length > 0) handleTurnModeInput(moves[0]);
+  }
+
+  lastLiveFingerprint = null;
+  const fixBar = document.getElementById('tm-quick-fix-bar');
+  if (fixBar) fixBar.classList.add('hidden');
+  const fb = document.getElementById('tm-feedback');
+  if (fb) {
+    fb.style.color = 'var(--good)';
+    fb.textContent = `Corrected to ${correctLabel} & saved to voice profile!`;
+  }
+}
+
+function showQuickFixBar(matchedLabel) {
+  const fixBar = document.getElementById('tm-quick-fix-bar');
+  if (!fixBar || !lastLiveFingerprint) return;
+  // Show the 6 consonants in the same vowel row (or all if 'Go') for instant 1-tap correction
+  const vow = matchedLabel && matchedLabel !== 'Go' ? matchedLabel.slice(1) : 'a';
+  const peers = TURN_CONSONANT_ORDER.map(x => x.c + vow).filter(l => l !== matchedLabel);
+  const btns = peers.map(lbl =>
+    `<button type="button" onclick="applyQuickVoiceCorrection('${lbl}')" style="background:#27272a; color:var(--text); border:1px solid var(--border); border-radius:4px; padding:2px 7px; font-size:0.75rem; font-weight:700; cursor:pointer;">${lbl}</button>`
+  ).join('');
+  fixBar.innerHTML = `<span style="font-size:0.73rem; color:var(--muted); margin-right:2px;">Wrong? Fix:</span>${btns}`;
+  fixBar.classList.remove('hidden');
+}
+
 function toggleAcousticMic() {
   if (isMicRunning) {
     stopAcousticEngine();
@@ -354,7 +404,6 @@ function toggleAcousticMic() {
 async function startAcousticEngine() {
   const fb = document.getElementById('tm-feedback');
   try {
-    // Disable autoGainControl so browser doesn't distort consonant-to-vowel spectral shape
     micStream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
     });
@@ -405,7 +454,6 @@ async function startAcousticEngine() {
         vu.style.background = rms > startThresh ? '#22c55e' : '#52525b';
       }
 
-      // 28 frequency bands spanning ~140Hz to ~7kHz (captures fricative/plosive bursts + vowel formants)
       const bands = new Array(28).fill(0);
       for (let b = 0; b < 28; b++) {
         const lo = Math.floor(3 + Math.pow(b / 28, 1.45) * 165);
@@ -451,7 +499,6 @@ async function startAcousticEngine() {
         }
 
         if ((silenceFrames >= 4 && capturedFrames.length >= 7) || capturedFrames.length >= 26) {
-          // Require at least 6 genuinely loud frames (~100ms) so transient clicks/taps are completely ignored
           if (voicedFrames >= 6) {
             const fp = extractSyllableFingerprint(capturedFrames);
             if (fp) onCapturedSyllableFingerprint(fp);
@@ -525,21 +572,22 @@ function onCapturedSyllableFingerprint(fp) {
   }
 
   const match = classifySyllableFingerprint(fp);
-  // Require both strong similarity (>= 0.74) and clear separation from runner-up (>= 0.025) so noise is rejected
-  if (!match || match.confidence < 0.74 || match.margin < 0.025) {
+  if (!match) {
     if (fb) {
       fb.style.color = 'var(--muted)';
-      fb.textContent = match
-        ? `Ignored ambiguous sound (${match.label} ${Math.round(match.confidence * 100)}%)`
-        : 'No trained voice samples yet.';
+      fb.textContent = 'Sound did not match trained syllables.';
     }
     return;
   }
+
+  lastLiveFingerprint = fp;
+  lastLiveMatchedLabel = match.label;
 
   const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
   if (match.label === 'Go') {
     if (execMode === 'buffered') applyBufferedTurns();
     if (fb) { fb.style.color = 'var(--good)'; fb.textContent = `Matched: Go (${Math.round(match.confidence * 100)}%)`; }
+    showQuickFixBar('Go');
     return;
   }
 
@@ -550,5 +598,6 @@ function onCapturedSyllableFingerprint(fp) {
       fb.style.color = 'var(--good)';
       fb.textContent = `Matched: ${match.label} (${Math.round(match.confidence * 100)}%)`;
     }
+    showQuickFixBar(match.label);
   }
 }
