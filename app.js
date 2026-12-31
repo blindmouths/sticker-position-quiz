@@ -147,6 +147,7 @@ function onSettingsChange() {
   const sessionMode = document.getElementById('session-mode').value;
   const pieceFilter = document.getElementById('piece-filter').value;
   const scramTarget = document.getElementById('scramble-target').value;
+  const traceActive = isTraceMode();
 
   if (display === 'nocenters' && orientMode === 'random') {
     document.getElementById('orientation-mode').value = 'fixed_both';
@@ -157,9 +158,24 @@ function onSettingsChange() {
   if (activeOrient === 'fixed_both') syncAdjacentFrontOptions(false);
 
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
-  const isScrambledBoth = display === 'full_scrambled' && (scramTarget === 'solved_actual' || scramTarget === 'actual_solved');
+  const isScrambledBoth = !traceActive && display === 'full_scrambled' && (scramTarget === 'solved_actual' || scramTarget === 'actual_solved');
   const showPairOrder = pieceFilter === 'pair' && isScrambledBoth;
   const showDeckBasis = sessionMode === 'deck' && display === 'full_scrambled';
+
+  const scramSel = document.getElementById('scramble-target');
+  if (scramSel) {
+    [...scramSel.options].forEach(opt => {
+      const isBothOpt = opt.value === 'solved_actual' || opt.value === 'actual_solved';
+      opt.hidden = traceActive && isBothOpt;
+      opt.disabled = traceActive && isBothOpt;
+    });
+    if (traceActive && (scramSel.value === 'solved_actual' || scramSel.value === 'actual_solved')) {
+      scramSel.value = 'solved';
+    }
+  }
+
+  const traceSettingsGroup = document.getElementById('trace-settings-group');
+  if (traceSettingsGroup) traceSettingsGroup.classList.toggle('hidden', !traceActive);
 
   document.getElementById('full-cube-mirror-group').classList.toggle('hidden', !isFullCube);
   updateMirrorSlidersVisibility();
@@ -201,22 +217,48 @@ function onInputModeChange() {
   syncInputContainersVisibility();
   input.placeholder = mode === 'number' ? 'Enter number...' : 'Enter word...';
   input.value = '';
-  if (isFindOnCubeMode()) updatePromptLabel();
+  if (isFindOnCubeMode() || isTraceMode()) updatePromptLabel();
   else focusInputIfDesktop();
+}
+
+function buildRandomTwoFromPools(poolA, poolB) {
+  const a = poolA[Math.floor(Math.random() * poolA.length)];
+  const bCandidates = poolB.filter(x => x !== a);
+  const b = bCandidates[Math.floor(Math.random() * bCandidates.length)];
+  return [a, b];
+}
+
+function pickStartSlotsForFilter(filter, pool) {
+  if (filter === 'pair') return buildRandomTwoFromPools(pool.corners, pool.edges);
+  if (filter === 'two_corners') return buildRandomTwoFromPools(pool.corners, pool.corners);
+  if (filter === 'two_edges') return buildRandomTwoFromPools(pool.edges, pool.edges);
+  if (filter === 'corner_any') return buildRandomTwoFromPools(pool.corners, pool.items);
+  if (filter === 'edge_any') return buildRandomTwoFromPools(pool.edges, pool.items);
+  if (filter === 'two_any') return buildRandomTwoFromPools(pool.items, pool.items);
+  return [pool.items[Math.floor(Math.random() * pool.items.length)]];
 }
 
 function buildDeck() {
   const filter = document.getElementById('piece-filter').value;
-  const poolInfo = getPoolForPieceAndRules(filter, factorFilterEnabled, factorRules);
+  const pool = getPoolForPieceAndRules(filter, factorFilterEnabled, factorRules);
 
   if (filter === 'pair') {
-    const corners = shuffleArray(poolInfo.corners);
-    const edges = shuffleArray(poolInfo.edges);
+    const corners = shuffleArray(pool.corners);
+    const edges = shuffleArray(pool.edges);
     const len = Math.min(corners.length, edges.length);
     deckQueue = [];
     for (let i = 0; i < len; i++) deckQueue.push([corners[i], edges[i]]);
+  } else if (['two_corners', 'two_edges', 'corner_any', 'edge_any', 'two_any'].includes(filter)) {
+    const base = filter === 'two_corners' ? pool.corners : (filter === 'two_edges' ? pool.edges : pool.items);
+    const shuffled = shuffleArray(base);
+    deckQueue = shuffled.map(first => {
+      const secondPool = filter === 'corner_any' || filter === 'edge_any' ? pool.items : base;
+      const candidates = secondPool.filter(x => x !== first);
+      const second = candidates.length > 0 ? candidates[Math.floor(Math.random() * candidates.length)] : first;
+      return [first, second];
+    });
   } else {
-    deckQueue = shuffleArray(poolInfo.items).map(idx => [idx]);
+    deckQueue = shuffleArray(pool.items).map(idx => [idx]);
   }
   deckTotal = deckQueue.length;
 }
@@ -266,6 +308,21 @@ function buildRequiredAnswersForTurn(slots) {
   const display = document.getElementById('display-mode').value;
   const scramTarget = document.getElementById('scramble-target').value;
   eitherOrderMode = false;
+
+  if (isTraceMode()) {
+    const endSlots = traceState.stepPositions[traceState.sequence.length] || [];
+    if (endSlots.length === 1) {
+      const s = STICKERS[endSlots[0]];
+      return [{ slotIdx: endSlots[0], kind: 'Destination', label: 'Enter destination sticker or tap it', number: s.number, word: s.word }];
+    }
+    const sameType = STICKERS[endSlots[0]].type === STICKERS[endSlots[1]].type;
+    eitherOrderMode = !sameType;
+    return endSlots.map((destIdx, i) => {
+      const s = STICKERS[destIdx];
+      const tag = sameType ? `Destination #${i + 1}` : (s.type === 'corner' ? 'Corner Destination' : 'Edge Destination');
+      return { slotIdx: destIdx, kind: tag, label: `Step ${i + 1} of 2: ${tag}`, number: s.number, word: s.word };
+    });
+  }
 
   if (slots.length === 1) {
     const slotIdx = slots[0];
@@ -349,6 +406,11 @@ function startTurn() {
   turnLocked = false;
   completedTurnAnswers = [];
   foundSlotsThisTurn = [];
+  traceState.active = false;
+  traceState.reviewing = false;
+  const revBar = document.getElementById('trace-review-bar');
+  if (revBar) revBar.classList.add('hidden');
+
   const input = document.getElementById('answer-input');
   input.value = '';
   document.getElementById('feedback').textContent = '';
@@ -357,6 +419,7 @@ function startTurn() {
   const orientMode = document.getElementById('orientation-mode').value;
   const sessionMode = document.getElementById('session-mode').value;
   const pieceFilter = document.getElementById('piece-filter').value;
+  const scramTarget = document.getElementById('scramble-target').value;
   const deckBasisEl = document.getElementById('deck-basis');
   const deckTracksActual = sessionMode === 'deck' && display === 'full_scrambled' && deckBasisEl && deckBasisEl.value === 'actual';
 
@@ -379,12 +442,10 @@ function startTurn() {
       : deckItem;
   } else {
     const poolInfo = getPoolForPieceAndRules(pieceFilter, factorFilterEnabled, factorRules);
-    targetSlotIndices = pieceFilter === 'pair'
-      ? [
-          poolInfo.corners[Math.floor(Math.random() * poolInfo.corners.length)],
-          poolInfo.edges[Math.floor(Math.random() * poolInfo.edges.length)]
-        ]
-      : [poolInfo.items[Math.floor(Math.random() * poolInfo.items.length)]];
+    const chosen = pickStartSlotsForFilter(pieceFilter, poolInfo);
+    targetSlotIndices = (display === 'full_scrambled' && scramTarget === 'actual')
+      ? chosen.map(origIdx => findSlotHoldingActualNumber(STICKERS[origIdx].number))
+      : chosen;
   }
   updateStatusBar();
 
@@ -453,6 +514,13 @@ function startTurn() {
     ? `Top: ${FACES[topIdx].prime}   |   Front: ${FACES[frontIdx].prime}`
     : '';
 
+  if (isTraceMode()) {
+    const minLen = document.getElementById('trace-len-min')?.value || 2;
+    const maxLen = document.getElementById('trace-len-max')?.value || 4;
+    const seq = generateTurnSequence(minLen, maxLen);
+    buildTraceHistory(targetSlotIndices, currentColors, seq);
+  }
+
   requiredAnswers = buildRequiredAnswersForTurn(targetSlotIndices);
 
   updatePromptLabel();
@@ -468,6 +536,21 @@ function formatPromptValue(ans) {
 function updatePromptLabel() {
   const labelEl = document.getElementById('prompt-label');
   if (requiredAnswers.length === 0) return;
+
+  if (isTraceMode() && traceState.active) {
+    const seqStr = traceState.sequence.map(m => m.syllable).join('');
+    const startCue = getTraceCueSummaryForStep(0);
+    const stepInfo = requiredAnswers.length > 1
+      ? (eitherOrderMode ? '2 destinations (any order)' : `${requiredAnswers[0].kind} (${requiredAnswers.length} left)`)
+      : requiredAnswers[0].kind;
+
+    labelEl.innerHTML = `
+      ${startCue ? `<div style="font-size:0.88rem; color:var(--muted); margin-bottom:2px;">Start: <strong style="color:var(--text);">${startCue}</strong></div>` : ''}
+      <div style="font-size:1.3rem; font-weight:800; letter-spacing:0.06em; color:var(--accent); margin:2px 0;">${seqStr}</div>
+      <div style="font-size:0.82rem; color:var(--muted);">Enter or tap: <strong>${stepInfo}</strong></div>
+    `;
+    return;
+  }
 
   if (isFindOnCubeMode()) {
     const display = document.getElementById('display-mode').value;
@@ -506,8 +589,42 @@ function updatePromptLabel() {
   }
 }
 
+function handleSolvedAnswerMatch(matched) {
+  const feedback = document.getElementById('feedback');
+  completedTurnAnswers.push(matched);
+  if (!foundSlotsThisTurn.includes(matched.slotIdx)) {
+    foundSlotsThisTurn.push(matched.slotIdx);
+  }
+  draw();
+
+  if (requiredAnswers.length > 0) {
+    feedback.style.color = 'var(--good)';
+    feedback.textContent = `Got ${matched.kind}: ${matched.number} (${matched.word})!`;
+    updatePromptLabel();
+    if (!isFindOnCubeMode()) focusInputIfDesktop();
+    return;
+  }
+
+  turnLocked = true;
+  completedCount++;
+  updateStatusBar();
+  feedback.style.color = 'var(--good)';
+  const summary = completedTurnAnswers.map(a => `${a.number} (${a.word})`).join(' → ');
+
+  if (isTraceMode() && traceState.active) {
+    feedback.textContent = `Correct! ${summary}`;
+    const flow = document.getElementById('trace-review-flow')?.value || 'end_first';
+    const startStep = flow === 'step_first' ? 1 : traceState.sequence.length;
+    enterTraceReviewMode(startStep);
+  } else {
+    feedback.textContent = `${isFindOnCubeMode() ? 'Found' : 'Correct'}! ${summary}`;
+    setTimeout(startTurn, 750);
+  }
+}
+
 function handleStickerTap(tappedSlotIdx) {
-  if (!isFindOnCubeMode() || turnLocked || requiredAnswers.length === 0) return;
+  const canTap = isFindOnCubeMode() || (isTraceMode() && !traceState.reviewing);
+  if (!canTap || turnLocked || requiredAnswers.length === 0) return;
 
   const feedback = document.getElementById('feedback');
   let matchedIdx = -1;
@@ -520,29 +637,11 @@ function handleStickerTap(tappedSlotIdx) {
 
   if (matchedIdx !== -1) {
     const matched = requiredAnswers.splice(matchedIdx, 1)[0];
-    completedTurnAnswers.push(matched);
-    if (!foundSlotsThisTurn.includes(tappedSlotIdx)) {
-      foundSlotsThisTurn.push(tappedSlotIdx);
-    }
-    draw();
-
-    if (requiredAnswers.length > 0) {
-      feedback.style.color = 'var(--good)';
-      feedback.textContent = `Found ${matched.kind}: ${matched.number} (${matched.word})!`;
-      updatePromptLabel();
-    } else {
-      turnLocked = true;
-      completedCount++;
-      updateStatusBar();
-      feedback.style.color = 'var(--good)';
-      const summary = completedTurnAnswers.map(a => `${a.number} (${a.word})`).join(' → ');
-      feedback.textContent = `Found! ${summary}`;
-      setTimeout(startTurn, 750);
-    }
+    handleSolvedAnswerMatch(matched);
   } else {
     const display = document.getElementById('display-mode').value;
     const scramTarget = document.getElementById('scramble-target').value;
-    const tappedInfo = (display === 'full_scrambled' && scramTarget === 'actual')
+    const tappedInfo = (!isTraceMode() && display === 'full_scrambled' && scramTarget === 'actual')
       ? getActualStickerData(tappedSlotIdx)
       : STICKERS[tappedSlotIdx];
 
@@ -550,7 +649,7 @@ function handleStickerTap(tappedSlotIdx) {
       flashWrongTapOnCube(tappedSlotIdx);
     }
     feedback.style.color = 'var(--bad)';
-    feedback.textContent = `That's ${tappedInfo.number} (${tappedInfo.word}) — keep looking!`;
+    feedback.textContent = `That's ${tappedInfo.number} (${tappedInfo.word}) — try again!`;
   }
 }
 
@@ -582,5 +681,6 @@ function initApp() {
   await loadScript('render.js');
   await loadScript('ui.js');
   await loadScript('input.js');
+  await loadScript('trace.js');
   initApp();
 })();
