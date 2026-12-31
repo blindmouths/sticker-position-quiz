@@ -84,6 +84,9 @@ function parseMoveNotationString(rawText) {
 // TensorFlow.js Speech-Commands 2D Spectrogram CNN Transfer Recognizer
 // ============================================================================
 const TF_MODEL_STORAGE_URL = 'indexeddb://rubiks-cube-turns-cnn-v1';
+const TFJS_CDN_URL = 'https://jsdelivr.net';
+const SPEECH_COMMANDS_CDN_URL = 'https://jsdelivr.net';
+
 let tfBaseRecognizer = null;
 let tfTransferRecognizer = null;
 let tfModelTrained = false;
@@ -91,14 +94,18 @@ let tfInitPromise = null;
 
 function loadExternalScriptOnce(src) {
   return new Promise((resolve, reject) => {
-    if ([...document.scripts].some(s => s.src === src)) {
+    if ([...document.scripts].some(s => s.src === src && s.dataset.loaded === '1')) {
       resolve();
       return;
     }
     const s = document.createElement('script');
     s.src = src;
-    s.onload = resolve;
-    s.onerror = () => reject(new Error(`Failed to load ${src}`));
+    s.async = true;
+    s.onload = () => {
+      s.dataset.loaded = '1';
+      resolve();
+    };
+    s.onerror = () => reject(new Error(`Failed to download ${src}`));
     document.head.appendChild(s);
   });
 }
@@ -111,11 +118,22 @@ async function ensureTfSpeechRecognizer() {
     const fb = document.getElementById('tm-feedback');
     if (fb) {
       fb.style.color = 'var(--muted)';
-      fb.textContent = 'Loading neural audio model (one-time download)...';
+      fb.textContent = 'Downloading TensorFlow audio engine (1/2)...';
     }
 
-    await loadExternalScriptOnce('https://jsdelivr.net');
-    await loadExternalScriptOnce('https://jsdelivr.net');
+    await loadExternalScriptOnce(TFJS_CDN_URL);
+
+    if (fb) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = 'Downloading Speech Commands CNN (2/2)...';
+    }
+
+    await loadExternalScriptOnce(SPEECH_COMMANDS_CDN_URL);
+
+    if (fb) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = 'Initializing spectrogram model...';
+    }
 
     tfBaseRecognizer = speechCommands.create('BROWSER_FFT');
     await tfBaseRecognizer.ensureModelLoaded();
@@ -132,10 +150,10 @@ async function ensureTfSpeechRecognizer() {
     }
 
     if (fb) {
-      fb.style.color = 'var(--muted)';
+      fb.style.color = 'var(--good)';
       fb.textContent = tfModelTrained
         ? 'Neural voice model loaded! Tap Mic to start.'
-        : 'Neural audio engine ready. Tap Train to record your syllables.';
+        : 'Neural audio engine ready! Record Noise & syllables below.';
     }
     if (typeof renderTrainerPills === 'function') renderTrainerPills();
     return tfTransferRecognizer;
@@ -145,6 +163,11 @@ async function ensureTfSpeechRecognizer() {
     return await tfInitPromise;
   } catch (err) {
     tfInitPromise = null;
+    const fb = document.getElementById('tm-feedback');
+    if (fb) {
+      fb.style.color = 'var(--bad)';
+      fb.textContent = err.message || 'Failed to load neural audio model.';
+    }
     throw err;
   }
 }
@@ -163,7 +186,7 @@ async function trainAndSaveTfModel(onProgressEpoch = null) {
   const counts = getTfExampleCounts();
   const labelsWithData = Object.keys(counts).filter(k => counts[k] > 0);
   if (labelsWithData.length < 2) {
-    throw new Error('Record at least 2 different syllables (or 1 syllable + Noise) before training.');
+    throw new Error('Record at least 2 different classes (e.g., Noise + 1 syllable) before training.');
   }
 
   await rec.train({
