@@ -177,6 +177,8 @@ function onSettingsChange() {
   const traceSettingsGroup = document.getElementById('trace-settings-group');
   if (traceSettingsGroup) traceSettingsGroup.classList.toggle('hidden', !traceActive);
 
+  const styleGroup = document.getElementById('cube-style-group');
+  if (styleGroup) styleGroup.classList.toggle('hidden', !isFullCube);
   document.getElementById('full-cube-mirror-group').classList.toggle('hidden', !isFullCube);
   updateMirrorSlidersVisibility();
   document.getElementById('scramble-answer-group').classList.toggle('hidden', display !== 'full_scrambled');
