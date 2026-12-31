@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, 2-Stage Vowel->Consonant Classifier, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Variance-Weighted Acoustic Classifier, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -81,7 +81,7 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
-// 2-Stage Hierarchical Vowel -> Consonant Acoustic Classifier (v4)
+// Variance-Weighted Acoustic Syllable Classifier (v4 compatible)
 // ============================================================================
 const VOICE_PROFILE_KEY = 'rubiks_prime_acoustic_profile_v4';
 let acousticTemplates = {};
@@ -111,7 +111,6 @@ function computeNormalizedSpectrum(frameSlice, useDelta = false) {
   const vec = new Array(numBands).fill(0);
 
   if (useDelta && frameSlice.length >= 2) {
-    // Frame-to-frame spectral change highlights fast consonant transitions (T, R, B, G, J, L)
     for (let i = 1; i < frameSlice.length; i++) {
       for (let b = 0; b < numBands; b++) {
         vec[b] += Math.log1p(frameSlice[i][b]) - Math.log1p(frameSlice[i - 1][b]);
@@ -142,11 +141,6 @@ function computeNormalizedSpectrum(frameSlice, useDelta = false) {
   return vec;
 }
 
-// Extract 4 distinct phonetic descriptors:
-// - burst: consonant release (first 3 frames)
-// - trans: consonant-to-vowel formant glide (frames 1..5)
-// - delta: frame-to-frame spectral velocity across onset (separates plosives T/B/G/J from glides R/L)
-// - vowel: steady-state vowel core (middle-to-end frames)
 function extractSyllableFingerprint(rawFrames) {
   if (!rawFrames || rawFrames.length < 7) return null;
 
@@ -177,79 +171,90 @@ function extractSyllableFingerprint(rawFrames) {
   };
 }
 
-function dotVec(a, b) {
-  if (!a || !b || a.length !== b.length) return -1;
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
-  return sum;
+// Variance-weighted Z-score distance across a class's recorded templates
+// Automatically emphasizes frequency bands where your voice is consistent and ignores noisy bands
+function scoreAgainstClassTemplates(testVec, templateVecs) {
+  const dim = testVec.length;
+  const k = templateVecs.length;
+  if (k === 0) return -Infinity;
+
+  // Compute class mean per frequency band
+  const mean = new Array(dim).fill(0);
+  for (const v of templateVecs) {
+    for (let b = 0; b < dim; b++) mean[b] += v[b];
+  }
+  for (let b = 0; b < dim; b++) mean[b] /= k;
+
+  // Compute per-band variance (with floor so single-sample classes still work smoothly)
+  const invVar = new Array(dim).fill(1);
+  if (k >= 2) {
+    for (let b = 0; b < dim; b++) {
+      let sq = 0;
+      for (const v of templateVecs) {
+        const d = v[b] - mean[b];
+        sq += d * d;
+      }
+      const variance = sq / (k - 1);
+      invVar[b] = 1 / (variance + 0.012);
+    }
+  } else {
+    for (let b = 0; b < dim; b++) invVar[b] = 1 / 0.02;
+  }
+
+  // Distance to class centroid + nearest individual template (handles multi-pronunciation like "ah" + "uh"!)
+  let centroidDist = 0;
+  let weightSum = 0;
+  for (let b = 0; b < dim; b++) {
+    const d = testVec[b] - mean[b];
+    centroidDist += d * d * invVar[b];
+    weightSum += invVar[b];
+  }
+  const normCentroidDist = centroidDist / (weightSum || 1);
+
+  let minSampleDist = Infinity;
+  for (const v of templateVecs) {
+    let sDist = 0;
+    for (let b = 0; b < dim; b++) {
+      const d = testVec[b] - v[b];
+      sDist += d * d * invVar[b];
+    }
+    const normSDist = sDist / (weightSum || 1);
+    if (normSDist < minSampleDist) minSampleDist = normSDist;
+  }
+
+  // Blend nearest-template distance (70%, critical for dual "ah"/"uh" pronunciations) + centroid distance (30%)
+  const blendedDist = 0.70 * minSampleDist + 0.30 * normCentroidDist;
+  return Math.exp(-blendedDist * 18); // Convert distance to clean 0..1 similarity score
 }
 
-function getVowelGroup(label) {
-  if (label === 'Go') return 'go';
-  return label.slice(1); // 'a', 'u', or 'i'
-}
-
-// 2-Stage Hierarchical Classifier:
-// Stage 1 picks the winning vowel group ('a', 'u', 'i', or 'Go') using steady-state vowel formants
-// Stage 2 picks the winning consonant within that vowel group using onset burst + transition + spectral delta
 function classifySyllableFingerprint(fp) {
   if (!fp || !fp.vowel || !fp.burst) return null;
 
   const trainedEntries = Object.entries(acousticTemplates).filter(([, arr]) => Array.isArray(arr) && arr.length > 0);
   if (trainedEntries.length === 0) return null;
 
-  // Stage 1: Score each vowel group ('a', 'u', 'i', 'go')
-  const groupBestVowel = {};
-  for (const [label, samples] of trainedEntries) {
-    const grp = getVowelGroup(label);
-    for (const tmpl of samples) {
-      if (!tmpl.vowel) continue;
-      const vScore = dotVec(fp.vowel, tmpl.vowel);
-      if (groupBestVowel[grp] === undefined || vScore > groupBestVowel[grp]) {
-        groupBestVowel[grp] = vScore;
-      }
-    }
-  }
-
-  let winningGroup = null;
-  let bestVowelScore = -Infinity;
-  for (const [grp, score] of Object.entries(groupBestVowel)) {
-    if (score > bestVowelScore) {
-      bestVowelScore = score;
-      winningGroup = grp;
-    }
-  }
-
-  if (!winningGroup || bestVowelScore < 0.62) return null;
-  if (winningGroup === 'go') {
-    return { label: 'Go', confidence: bestVowelScore, vowelScore: bestVowelScore };
-  }
-
-  // Stage 2: Among trained syllables in winningGroup, find the best consonant match
   let bestLabel = null;
-  let bestConsScore = -Infinity;
+  let bestScore = -Infinity;
 
   for (const [label, samples] of trainedEntries) {
-    if (getVowelGroup(label) !== winningGroup) continue;
-    const cScores = samples.map(tmpl => {
-      const sBurst = dotVec(fp.burst, tmpl.burst);
-      const sTrans = dotVec(fp.trans, tmpl.trans);
-      const sDelta = tmpl.delta ? dotVec(fp.delta, tmpl.delta) : sTrans;
-      return 0.45 * sBurst + 0.30 * sTrans + 0.25 * sDelta;
-    }).sort((a, b) => b - a);
+    const validSamples = samples.filter(t => t && t.burst && t.vowel);
+    if (validSamples.length === 0) continue;
 
-    const groupLabelScore = cScores.length >= 2 ? (cScores[0] * 0.7 + cScores[1] * 0.3) : cScores[0];
-    if (groupLabelScore > bestConsScore) {
-      bestConsScore = groupLabelScore;
+    const sBurst = scoreAgainstClassTemplates(fp.burst, validSamples.map(t => t.burst));
+    const sTrans = scoreAgainstClassTemplates(fp.trans, validSamples.map(t => t.trans));
+    const sDelta = scoreAgainstClassTemplates(fp.delta, validSamples.map(t => t.delta || t.trans));
+    const sVowel = scoreAgainstClassTemplates(fp.vowel, validSamples.map(t => t.vowel));
+
+    // Weight Consonant Burst + Transition + Delta at 62% and Vowel at 38%
+    const totalScore = 0.30 * sBurst + 0.17 * sTrans + 0.15 * sDelta + 0.38 * sVowel;
+    if (totalScore > bestScore) {
+      bestScore = totalScore;
       bestLabel = label;
     }
   }
 
-  if (!bestLabel) return null;
-  const combinedConfidence = 0.5 * bestVowelScore + 0.5 * bestConsScore;
-  if (combinedConfidence < 0.60) return null;
-
-  return { label: bestLabel, confidence: combinedConfidence, vowelScore: bestVowelScore };
+  if (!bestLabel || bestScore < 0.35) return null;
+  return { label: bestLabel, confidence: bestScore };
 }
 
 // ============================================================================
@@ -275,6 +280,14 @@ function cancelTurnModeAnim() {
   window.activeTurnAnim = null;
   turnModeState.isPlayingAnim = false;
   turnModeState.animQueue = [];
+}
+
+function recomputeBoardFromHistory() {
+  let colors = [...turnModeState.startColors];
+  for (const m of turnModeState.appliedMoves) {
+    colors = applyMoveToMapping(colors, m.faceIdx, m.turns);
+  }
+  return colors;
 }
 
 function initTurnModeSession(customSetupMoves = null) {
@@ -394,7 +407,8 @@ function handleTurnModeInput(move) {
     return;
   }
 
-  const beforeColors = [...currentColors];
+  // Always derive beforeColors from true history state so overlapping animations never corrupt the cube
+  const beforeColors = recomputeBoardFromHistory();
   const afterColors = applyMoveToMapping(beforeColors, move.faceIdx, move.turns);
   turnModeState.appliedMoves.push(move);
   turnModeState.redoStack = [];
@@ -414,7 +428,7 @@ function applyBufferedTurns() {
   turnModeState.bufferedMoves = [];
   const batchMode = document.getElementById('tm-batch-style')?.value || 'step';
 
-  let runningColors = [...currentColors];
+  let runningColors = recomputeBoardFromHistory();
   const steps = [];
   for (const m of batch) {
     const before = [...runningColors];
@@ -438,14 +452,11 @@ function applyBufferedTurns() {
 function undoTurnModeMove() {
   if (!isTurningMode() || turnModeState.appliedMoves.length === 0) return;
   cancelTurnModeAnim();
+  const beforeUndoColors = recomputeBoardFromHistory();
   const lastMove = turnModeState.appliedMoves.pop();
   turnModeState.redoStack.push(lastMove);
+  const prevColors = recomputeBoardFromHistory();
 
-  let prevColors = [...turnModeState.startColors];
-  for (const m of turnModeState.appliedMoves) {
-    prevColors = applyMoveToMapping(prevColors, m.faceIdx, m.turns);
-  }
-  const beforeUndoColors = [...currentColors];
   updateTurningModeUI();
   enqueueTurnModeAnimations([{ move: lastMove, dir: -1, beforeColors: beforeUndoColors, afterColors: prevColors }]);
 }
@@ -453,12 +464,46 @@ function undoTurnModeMove() {
 function redoTurnModeMove() {
   if (!isTurningMode() || turnModeState.redoStack.length === 0) return;
   cancelTurnModeAnim();
+  const beforeColors = recomputeBoardFromHistory();
   const nextMove = turnModeState.redoStack.pop();
-  const beforeColors = [...currentColors];
   const afterColors = applyMoveToMapping(beforeColors, nextMove.faceIdx, nextMove.turns);
   turnModeState.appliedMoves.push(nextMove);
+
   updateTurningModeUI();
   enqueueTurnModeAnimations([{ move: nextMove, dir: 1, beforeColors, afterColors }]);
+}
+
+// Cleanly replace the most recent voice-entered move with the corrected move (zero double-moves!)
+function replaceLastVoiceMoveCleanly(wasBuffered, hadPreviousMove, replacementMove) {
+  cancelTurnModeAnim();
+  if (wasBuffered) {
+    if (hadPreviousMove && turnModeState.bufferedMoves.length > 0) {
+      turnModeState.bufferedMoves.pop();
+    }
+    if (replacementMove) {
+      turnModeState.bufferedMoves.push(replacementMove);
+    }
+    currentColors = recomputeBoardFromHistory();
+    updateTurningModeUI();
+    draw();
+    return;
+  }
+
+  if (hadPreviousMove && turnModeState.appliedMoves.length > 0) {
+    turnModeState.appliedMoves.pop();
+  }
+  const undoneColors = recomputeBoardFromHistory();
+  if (replacementMove) {
+    const correctedColors = applyMoveToMapping(undoneColors, replacementMove.faceIdx, replacementMove.turns);
+    turnModeState.appliedMoves.push(replacementMove);
+    turnModeState.redoStack = [];
+    updateTurningModeUI();
+    enqueueTurnModeAnimations([{ move: replacementMove, dir: 1, beforeColors: undoneColors, afterColors: correctedColors }]);
+  } else {
+    currentColors = undoneColors;
+    updateTurningModeUI();
+    draw();
+  }
 }
 
 function copyTurnModeText(mode) {
