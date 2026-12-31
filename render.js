@@ -258,6 +258,7 @@ function draw() {
 
   const display = document.getElementById('display-mode').value;
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
+  const isStickerless = isFullCube && document.getElementById('cube-style')?.value === 'stickerless';
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
   const anim = window.activeTurnAnim;
 
@@ -299,7 +300,8 @@ function draw() {
         const s = STICKERS[idx];
         if (s.faceIdx !== f) continue;
 
-        const mq2D = getMirroredQuad3D(s, 0.04).map(transformPoint).map(v => project(v, true));
+        const mirrorPad = isStickerless ? 0.008 : 0.04;
+        const mq2D = getMirroredQuad3D(s, mirrorPad).map(transformPoint).map(v => project(v, true));
         const cFace = FACES[currentColors[idx]];
         const hl = getStickerHighlightInfo(idx);
         const isWrong = idx === wrongTapSlotIdx;
@@ -314,7 +316,11 @@ function draw() {
 
         if (isWrong) drawStickerHighlight(mq2D, true, '#ef4444');
         else if (hl.highlighted) drawStickerHighlight(mq2D, true, hl.color, hl.badge);
-        else {
+        else if (isStickerless) {
+          ctx.lineWidth = 0.6;
+          ctx.strokeStyle = `rgba(${cFace.rgb}, 0.42)`;
+          ctx.stroke();
+        } else {
           ctx.lineWidth = 1.2;
           ctx.strokeStyle = 'rgba(9, 9, 11, 0.55)';
           ctx.stroke();
@@ -338,8 +344,9 @@ function draw() {
     ctx.setLineDash([]);
   }
 
+  const fullPad = isStickerless ? 0.008 : 0.035;
   const items = STICKERS.map((s, idx) => {
-    const quad3D = getStickerQuad3D(s, isFullCube ? 0.035 : 0.055).map(transformPoint);
+    const quad3D = getStickerQuad3D(s, isFullCube ? fullPad : 0.055).map(transformPoint);
     const avgZ = quad3D.reduce((sum, p) => sum + p[2], 0) / 4;
     let dotFront = faceFacing[s.faceIdx];
     if (anim && isStickerOnAnimLayer(s, anim)) {
@@ -371,7 +378,11 @@ function draw() {
 
       if (isWrong) drawStickerHighlight(q2D, false, '#ef4444');
       else if (hl.highlighted) drawStickerHighlight(q2D, false, hl.color, hl.badge);
-      else {
+      else if (isStickerless) {
+        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = `rgb(${colorFace.rgb})`;
+        ctx.stroke();
+      } else {
         ctx.lineWidth = 2.5;
         ctx.strokeStyle = '#09090b';
         ctx.stroke();
