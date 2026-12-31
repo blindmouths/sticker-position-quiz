@@ -77,7 +77,7 @@ function getMirroredQuad3D(s, pad = 0.04) {
   });
 }
 
-function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff') {
+function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeText = null) {
   ctx.lineWidth = isMirror ? 3.5 : 4;
   ctx.strokeStyle = '#18181b';
   ctx.stroke();
@@ -87,18 +87,29 @@ function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff') {
 
   const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
   const cy = q2D.reduce((sum, p) => sum + p.y, 0) / 4;
+  const r = badgeText ? (isMirror ? 8.5 : 9.5) : (isMirror ? 6.5 : 7.5);
   ctx.beginPath();
-  ctx.arc(cx, cy, isMirror ? 6.5 : 7.5, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(24, 24, 27, 0.85)';
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(24, 24, 27, 0.9)';
   ctx.fill();
   ctx.lineWidth = 1.8;
   ctx.strokeStyle = color;
   ctx.stroke();
+
+  if (badgeText) {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold ${isMirror ? 11 : 12}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeText, cx, cy + 0.5);
+  }
 }
 
 function isStickerHighlighted(slotIdx) {
-  const isFindMode = typeof isFindOnCubeMode === 'function' && isFindOnCubeMode();
-  if (isFindMode) {
+  if (typeof isTraceMode === 'function' && isTraceMode()) {
+    return getTraceVisibleSlots().includes(slotIdx);
+  }
+  if (typeof isFindOnCubeMode === 'function' && isFindOnCubeMode()) {
     return Array.isArray(foundSlotsThisTurn) && foundSlotsThisTurn.includes(slotIdx);
   }
   if (turnLocked) return targetSlotIndices.includes(slotIdx);
@@ -219,6 +230,7 @@ function draw() {
         const cFace = FACES[currentColors[idx]];
         const isTarget = isStickerHighlighted(idx);
         const isWrong = idx === wrongTapSlotIdx;
+        const badge = typeof getTraceSlotBadge === 'function' ? getTraceSlotBadge(idx) : null;
 
         ctx.beginPath();
         ctx.moveTo(mq2D[0].x, mq2D[0].y);
@@ -229,7 +241,7 @@ function draw() {
         ctx.fill();
 
         if (isWrong) drawStickerHighlight(mq2D, true, '#ef4444');
-        else if (isTarget) drawStickerHighlight(mq2D, true, '#22c55e');
+        else if (isTarget) drawStickerHighlight(mq2D, true, '#22c55e', badge);
         else {
           ctx.lineWidth = 1.2;
           ctx.strokeStyle = 'rgba(9, 9, 11, 0.55)';
@@ -265,6 +277,7 @@ function draw() {
     const isTarget = isStickerHighlighted(idx);
     const isWrong = idx === wrongTapSlotIdx;
     const isCenterVisible = s.type === 'center' && visibleCenters.includes(s.faceIdx);
+    const badge = typeof getTraceSlotBadge === 'function' ? getTraceSlotBadge(idx) : null;
 
     if (isFullCube) {
       if (!dotFront) continue;
@@ -280,7 +293,7 @@ function draw() {
       ctx.fill();
 
       if (isWrong) drawStickerHighlight(q2D, false, '#ef4444');
-      else if (isTarget) drawStickerHighlight(q2D, false, '#ffffff');
+      else if (isTarget) drawStickerHighlight(q2D, false, '#ffffff', badge);
       else {
         ctx.lineWidth = 2.5;
         ctx.strokeStyle = '#09090b';
@@ -321,7 +334,7 @@ function draw() {
         ctx.font = `bold ${dotFront ? 16 : 14}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(isWrong ? '✕' : '?', cx, cy);
+        ctx.fillText(isWrong ? '✕' : (badge || '?'), cx, cy);
       }
     }
   }
@@ -347,7 +360,10 @@ let downX = 0, downY = 0;
 let lastX = 0, lastY = 0;
 
 function handleCanvasTapCandidate(clientX, clientY) {
-  if (typeof isFindOnCubeMode !== 'function' || !isFindOnCubeMode()) return;
+  const canTap = (typeof isFindOnCubeMode === 'function' && isFindOnCubeMode()) ||
+                 (typeof isTraceMode === 'function' && isTraceMode() && !traceState.reviewMode);
+  if (!canTap) return;
+
   const rect = canvas.getBoundingClientRect();
   const cx = ((clientX - rect.left) / rect.width) * canvas.width;
   const cy = ((clientY - rect.top) / rect.height) * canvas.height;
