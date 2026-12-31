@@ -236,7 +236,8 @@ function updateTurningModeUI() {
 let tmRecognition = null;
 let tmListening = false;
 let tmWantListening = false;
-let tmConsumedTokens = {};
+let tmConsumedFinalWords = {};
+let tmAppliedInterimCount = {};
 
 function toggleTurnModeVoice() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -250,13 +251,15 @@ function toggleTurnModeVoice() {
     tmRecognition = new SR();
     tmRecognition.lang = 'en-US';
     tmRecognition.interimResults = true;
-    tmRecognition.maxAlternatives = 3;
+    tmRecognition.maxAlternatives = 5;
 
     tmRecognition.onstart = () => {
       tmListening = true;
-      tmConsumedTokens = {};
+      tmConsumedFinalWords = {};
+      tmAppliedInterimCount = {};
       const btn = document.getElementById('tm-mic-btn');
       if (btn) { btn.classList.add('listening'); btn.textContent = 'Stop'; }
+      if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Listening for turns (e.g., tah, ree, boo)...'; }
     };
 
     tmRecognition.onend = () => {
@@ -274,16 +277,29 @@ function toggleTurnModeVoice() {
 
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
-        const consumed = tmConsumedTokens[i] || 0;
-        const transcript = res[0].transcript.trim();
-        const rawWords = transcript.split(/\s+/).filter(Boolean);
-        if (rawWords.length <= consumed) continue;
+        const primaryText = res[0].transcript.trim();
+        if (fb && primaryText) {
+          fb.style.color = 'var(--muted)';
+          fb.textContent = `Heard: "${primaryText}"`;
+        }
 
-        const newSegment = rawWords.slice(consumed).join(' ');
-        const actions = parseSpokenTurnSyllables(newSegment);
-        if (actions.length > 0) {
-          tmConsumedTokens[i] = rawWords.length;
-          for (const act of actions) {
+        // Check all alternatives for recognized actions
+        let bestActions = [];
+        for (let alt = 0; alt < res.length; alt++) {
+          const altWords = res[alt].transcript.trim().split(/\s+/).filter(Boolean);
+          const alreadyDone = tmAppliedInterimCount[i] || 0;
+          if (altWords.length <= alreadyDone) continue;
+          const sliceText = altWords.slice(alreadyDone).join(' ');
+          const actions = parseSpokenTurnSyllables(sliceText);
+          if (actions.length > bestActions.length) {
+            bestActions = actions;
+          }
+        }
+
+        if (bestActions.length > 0) {
+          const wordCount = primaryText.split(/\s+/).filter(Boolean).length;
+          tmAppliedInterimCount[i] = wordCount;
+          for (const act of bestActions) {
             if (act.move) {
               handleTurnModeInput(act.move);
             } else if (act.command === 'undo' && execMode === 'immediate') {
@@ -307,3 +323,4 @@ function toggleTurnModeVoice() {
     try { tmRecognition.start(); } catch (e) {}
   }
 }
+
