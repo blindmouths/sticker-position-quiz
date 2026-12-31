@@ -1,4 +1,4 @@
-// UI Builder, 16kHz Voice-Activity Capture & Local Whisper Tiny Controller for Turning Mode
+// UI Builder, 16kHz Voice-Activity Capture & Local Whisper Controller for Turning Mode
 function ensureTurningModeUI() {
   const modeSel = document.getElementById('quiz-mode');
   if (modeSel && ![...modeSel.options].some(o => o.value === 'turn')) {
@@ -136,9 +136,13 @@ function ensureTurningModeUI() {
       </div>
 
       <div style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:var(--muted);">
-        <span style="white-space:nowrap;">Mic Gate:</span>
+        <select id="tm-whisper-model" onchange="onWhisperModelChange()" style="background:#18181b; color:var(--text); border:1px solid var(--border); border-radius:5px; padding:3px 5px; font-size:0.74rem;">
+          <option value="Xenova/whisper-tiny.en">Tiny (Fast)</option>
+          <option value="Xenova/whisper-base.en">Base (Accurate)</option>
+        </select>
+        <span style="white-space:nowrap;">Gate:</span>
         <input type="range" id="tm-mic-gate" min="0.02" max="0.16" step="0.005" value="0.045" style="flex:1;" />
-        <div style="width:70px; height:6px; background:#27272a; border-radius:3px; overflow:hidden;">
+        <div style="width:55px; height:6px; background:#27272a; border-radius:3px; overflow:hidden;">
           <div id="tm-vu-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.04s;"></div>
         </div>
       </div>
@@ -157,6 +161,15 @@ function ensureTurningModeUI() {
       </div>
     `;
     canvasEl.parentNode.insertBefore(ws, canvasEl.nextSibling);
+  }
+}
+
+function onWhisperModelChange() {
+  if (isWhisperMicActive) {
+    stopWhisperMic();
+    toggleWhisperMic();
+  } else {
+    ensureWhisperTinyReady().catch(() => {});
   }
 }
 
@@ -239,7 +252,7 @@ function updateTurningModeUI() {
 }
 
 // ============================================================================
-// 16kHz PCM Downsampler + Voice Activity Burst Detector -> Whisper Tiny
+// 16kHz PCM Downsampler + Voice Activity Burst Detector -> Whisper
 // ============================================================================
 let whisperAudioCtx = null;
 let whisperMicStream = null;
@@ -277,15 +290,15 @@ async function processWhisperClipQueue() {
 
   while (whisperPendingClips.length > 0) {
     const clip16k = whisperPendingClips.shift();
-    if (fb) {
-      fb.style.color = 'var(--muted)';
-      fb.textContent = 'Decoding syllables...';
-    }
     try {
       const rawText = await transcribeFloat32AudioWithWhisper(clip16k);
       if (!isTurningMode()) break;
 
-      const actions = parseWhisperSyllableOutput(rawText);
+      // Ignore [BLANK_AUDIO] / empty brackets without wiping out the previous turn confirmation
+      const visibleText = rawText.replace(/\[[^\]]*\]|\([^)]*\)/g, '').trim();
+      if (!visibleText) continue;
+
+      const actions = parseWhisperSyllableOutput(visibleText);
       const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
       const labels = [];
 
@@ -302,13 +315,10 @@ async function processWhisperClipQueue() {
       if (fb) {
         if (labels.length > 0) {
           fb.style.color = 'var(--good)';
-          fb.textContent = `Whisper: "${rawText}" → ${labels.join(' ')}`;
-        } else if (rawText) {
-          fb.style.color = 'var(--muted)';
-          fb.textContent = `Whisper heard "${rawText}" (no turn matched)`;
+          fb.textContent = `Whisper: "${visibleText}" → ${labels.join(' ')}`;
         } else {
           fb.style.color = 'var(--muted)';
-          fb.textContent = 'Listening...';
+          fb.textContent = `Whisper heard "${visibleText}" (no turn matched)`;
         }
       }
     } catch (err) {
@@ -342,7 +352,6 @@ async function toggleWhisperMic() {
     const source = whisperAudioCtx.createMediaStreamSource(whisperMicStream);
     const sampleRate = whisperAudioCtx.sampleRate;
 
-    // 2048 samples @ 48kHz = ~42.6ms per audio block
     whisperProcessor = whisperAudioCtx.createScriptProcessor(2048, 1, 1);
 
     const preRollChunks = [];
@@ -385,7 +394,7 @@ async function toggleWhisperMic() {
           noiseFloor = Math.max(0.008, noiseFloor * 0.96 + rms * 0.04);
         }
         preRollChunks.push(copy);
-        if (preRollChunks.length > 4) preRollChunks.shift(); // ~170ms pre-roll before speech onset
+        if (preRollChunks.length > 5) preRollChunks.shift(); // ~210ms pre-roll
 
         if (rms > startThresh) {
           inSpeech = true;
@@ -402,12 +411,13 @@ async function toggleWhisperMic() {
           silenceMs += blockMs;
         }
 
-        // Trigger Whisper decode after 220ms of post-burst silence (or 3.5s max burst)
         const totalMs = activeChunks.length * blockMs;
         if (silenceMs >= 220 || totalMs >= 3500) {
           if (voicedMs >= 85) {
             const totalSamples = activeChunks.reduce((sum, c) => sum + c.length, 0);
-            const merged = new Float32Array(totalSamples);
+            // Pad 160ms of trailing silence so Whisper never cuts off the final syllable
+            const padSamples = Math.round(sampleRate * 0.16);
+            const merged = new Float32Array(totalSamples + padSamples);
             let offset = 0;
             for (const c of activeChunks) {
               merged.set(c, offset);
@@ -437,7 +447,7 @@ async function toggleWhisperMic() {
     }
     if (fb) {
       fb.style.color = 'var(--muted)';
-      fb.textContent = 'Whisper Tiny listening — speak single turns or rapid bursts (TiGaTu)...';
+      fb.textContent = 'Whisper listening — speak single turns or rapid bursts (TiGaTu)...';
     }
   } catch (err) {
     if (btn) btn.disabled = false;
