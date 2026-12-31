@@ -151,11 +151,12 @@ function ensureTurningModeUI() {
           Tap a syllable below and say it clearly once (record 2–3 samples per syllable for best accuracy).
         </div>
         <div id="tm-train-grid" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:4px;"></div>
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+        <div style="display:flex; align-items:center; gap:6px;">
           <div style="flex:1; height:6px; background:#27272a; border-radius:3px; overflow:hidden;">
             <div id="tm-vu-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.04s;"></div>
           </div>
-          <button type="button" class="btn" style="padding:4px 8px; font-size:0.75rem;" onclick="resetAllVoiceSamples()">Clear Samples</button>
+          <button type="button" class="btn" id="tm-clear-single-btn" style="padding:4px 8px; font-size:0.75rem; white-space:nowrap;" onclick="resetSelectedVoiceSample()">Clear Ta</button>
+          <button type="button" class="btn" style="padding:4px 8px; font-size:0.75rem; white-space:nowrap;" onclick="resetAllVoiceSamples()">Clear All</button>
           <button type="button" class="btn btn-primary" style="padding:4px 10px; font-size:0.75rem;" onclick="toggleVoiceTrainerPanel(false)">Done</button>
         </div>
       </div>
@@ -275,6 +276,14 @@ function renderTrainerPills() {
     const spanStyle = lbl === 'Apply' ? 'grid-column: span 6;' : '';
     return `<button type="button" onclick="selectTrainingTarget('${lbl}')" style="${spanStyle} padding:5px 2px; border-radius:5px; border:1px solid ${border}; background:${bg}; color:var(--text); font-size:0.78rem; font-weight:700; cursor:pointer;">${lbl} <span style="color:var(--accent); font-weight:400;">(${count})</span></button>`;
   }).join('');
+
+  const singleBtn = document.getElementById('tm-clear-single-btn');
+  if (singleBtn) {
+    const activeLbl = trainingTargetLabel || ALL_VOICE_LABELS[0];
+    const activeCount = (acousticTemplates[activeLbl] || []).length;
+    singleBtn.textContent = `Clear ${activeLbl}`;
+    singleBtn.disabled = activeCount === 0;
+  }
 }
 
 function toggleVoiceTrainerPanel(forceOpen = null) {
@@ -299,6 +308,19 @@ function selectTrainingTarget(lbl) {
   if (fb) {
     fb.style.color = 'var(--accent)';
     fb.textContent = `Say "${lbl}" clearly now...`;
+  }
+  if (!isMicRunning) startAcousticEngine();
+}
+
+function resetSelectedVoiceSample() {
+  const lbl = trainingTargetLabel || ALL_VOICE_LABELS[0];
+  delete acousticTemplates[lbl];
+  saveAcousticTemplates();
+  renderTrainerPills();
+  const fb = document.getElementById('tm-feedback');
+  if (fb) {
+    fb.style.color = 'var(--accent)';
+    fb.textContent = `Cleared "${lbl}" — say "${lbl}" now to re-record...`;
   }
   if (!isMicRunning) startAcousticEngine();
 }
@@ -346,7 +368,6 @@ async function startAcousticEngine() {
     const freqData = new Uint8Array(analyserNode.frequencyBinCount);
     const timeData = new Uint8Array(analyserNode.fftSize);
 
-    // Pre-roll ring buffer (keeps 4 frames ~65ms before threshold trigger so initial consonant burst T/R/B/G/J/L is captured!)
     const preRoll = [];
     let capturedFrames = [];
     let inSyllable = false;
@@ -359,7 +380,6 @@ async function startAcousticEngine() {
       analyserNode.getByteTimeDomainData(timeData);
       analyserNode.getByteFrequencyData(freqData);
 
-      // Compute RMS energy
       let sumSq = 0;
       for (let i = 0; i < timeData.length; i++) {
         const norm = (timeData[i] - 128) / 128;
@@ -367,11 +387,9 @@ async function startAcousticEngine() {
       }
       const rms = Math.sqrt(sumSq / timeData.length);
 
-      // Update VU meter if trainer is open
       const vu = document.getElementById('tm-vu-bar');
       if (vu) vu.style.width = `${Math.min(100, Math.round(rms * 450))}%`;
 
-      // Compress 256 FFT bins into 24 logarithmic-spaced speech bands (covering ~150Hz to ~5.5kHz)
       const bands = new Array(24).fill(0);
       for (let b = 0; b < 24; b++) {
         const lo = Math.floor(2 + Math.pow(b / 24, 1.55) * 115);
@@ -392,7 +410,6 @@ async function startAcousticEngine() {
       const stopThresh = Math.max(0.018, noiseFloor * 1.65);
 
       if (!inSyllable) {
-        // Slowly adapt noise floor during quiet moments
         if (rms < startThresh * 0.7) {
           noiseFloor = noiseFloor * 0.97 + rms * 0.03;
         }
@@ -412,7 +429,6 @@ async function startAcousticEngine() {
           silenceFrames = 0;
         }
 
-        // End syllable after ~65ms of drop (4 frames) or max 420ms (26 frames) so rapid bursts split cleanly
         if ((silenceFrames >= 4 && capturedFrames.length >= 6) || capturedFrames.length >= 26) {
           const fp = extractSyllableFingerprint(capturedFrames);
           inSyllable = false;
@@ -461,7 +477,6 @@ function onCapturedSyllableFingerprint(fp) {
   if (!fp || !isTurningMode()) return;
   const fb = document.getElementById('tm-feedback');
 
-  // If trainer panel is open with an active target syllable, save this recording as a template
   if (trainingTargetLabel) {
     if (!acousticTemplates[trainingTargetLabel]) acousticTemplates[trainingTargetLabel] = [];
     acousticTemplates[trainingTargetLabel].push(fp);
@@ -483,7 +498,6 @@ function onCapturedSyllableFingerprint(fp) {
     return;
   }
 
-  // Otherwise classify live against trained templates
   const match = classifySyllableFingerprint(fp);
   if (!match || match.confidence < 0.72) {
     if (fb) {
