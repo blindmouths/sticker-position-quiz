@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Local WebAudio Acoustic Classifier, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Log-Spectral Acoustic Classifier, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -15,7 +15,7 @@ const ALL_VOICE_LABELS = [
   'Ta', 'Ra', 'Ba', 'Ga', 'Ja', 'La',
   'Tu', 'Ru', 'Bu', 'Gu', 'Ju', 'Lu',
   'Ti', 'Ri', 'Bi', 'Gi', 'Ji', 'Li',
-  'Apply'
+  'Go'
 ];
 
 function isTurningMode() {
@@ -41,7 +41,6 @@ function formatMoveList(moves, notation) {
   return moves.map(moveToSyllable).join('');
 }
 
-// Parse either Syllable notation (TaRiBu) or WCA notation (U R' B2)
 function parseMoveNotationString(rawText) {
   if (!rawText) return [];
   const cleaned = rawText.trim();
@@ -82,10 +81,10 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
-// Pure Local WebAudio Acoustic Syllable Classifier (Zero Cloud / Zero English)
+// High-Contrast Log-Spectral Acoustic Syllable Classifier (v2)
 // ============================================================================
-const VOICE_PROFILE_KEY = 'rubiks_prime_acoustic_profile_v1';
-let acousticTemplates = {}; // { label: [ [features...], ... ] }
+const VOICE_PROFILE_KEY = 'rubiks_prime_acoustic_profile_v2';
+let acousticTemplates = {};
 
 function loadAcousticTemplates() {
   try {
@@ -107,45 +106,68 @@ function clearAcousticTemplates() {
   try { localStorage.removeItem(VOICE_PROFILE_KEY); } catch (e) {}
 }
 
-// Compress a sequence of FFT frames from one spoken syllable into a fixed 5-slice x 24-band spectral fingerprint (120 floats)
-// Preserves consonant onset (slice 0-1), transition (slice 2), and vowel steady-state (slice 3-4)
-function extractSyllableFingerprint(frames) {
-  if (!frames || frames.length === 0) return null;
-  const numSlices = 5;
+function trimSilentEdges(frames) {
+  if (!frames || frames.length <= 4) return frames;
+  const energies = frames.map(f => f.reduce((s, v) => s + v, 0));
+  const peak = Math.max(...energies);
+  const thresh = peak * 0.22;
+  let start = 0;
+  while (start < frames.length - 4 && energies[start] < thresh) start++;
+  start = Math.max(0, start - 2);
+  let end = frames.length - 1;
+  while (end > start + 3 && energies[end] < thresh) end--;
+  return frames.slice(start, end + 1);
+}
+
+function extractSyllableFingerprint(rawFrames) {
+  const frames = trimSilentEdges(rawFrames);
+  if (!frames || frames.length < 3) return null;
+
+  const numSlices = 6;
   const numBands = 24;
+  const sliceWeights = [1.25, 1.2, 1.0, 0.9, 0.85, 0.8];
   const vec = [];
 
   for (let s = 0; s < numSlices; s++) {
     const startIdx = Math.floor((s / numSlices) * frames.length);
     const endIdx = Math.max(startIdx + 1, Math.floor(((s + 1) / numSlices) * frames.length));
-    const sliceAvg = new Array(numBands).fill(0);
+    const logAvg = new Array(numBands).fill(0);
 
     for (let f = startIdx; f < endIdx; f++) {
       const frame = frames[f];
       for (let b = 0; b < numBands; b++) {
-        sliceAvg[b] += frame[b];
+        logAvg[b] += Math.log1p(frame[b]);
       }
     }
     const count = endIdx - startIdx;
-    // L2-normalize each time slice independently so consonant bursts aren't drowned out by louder vowels
+    let mean = 0;
+    for (let b = 0; b < numBands; b++) {
+      logAvg[b] /= count;
+      mean += logAvg[b];
+    }
+    mean /= numBands;
+
     let norm = 0;
     for (let b = 0; b < numBands; b++) {
-      sliceAvg[b] /= count;
-      norm += sliceAvg[b] * sliceAvg[b];
+      logAvg[b] -= mean;
+      norm += logAvg[b] * logAvg[b];
     }
     norm = Math.sqrt(norm) || 1;
+    const w = sliceWeights[s];
     for (let b = 0; b < numBands; b++) {
-      vec.push(sliceAvg[b] / norm);
+      vec.push((logAvg[b] / norm) * w);
     }
   }
   return vec;
 }
 
+const FINGERPRINT_NORM_SQ = [1.25, 1.2, 1.0, 0.9, 0.85, 0.8].reduce((s, w) => s + w * w, 0);
+
 function cosineSimilarity(a, b) {
   if (!a || !b || a.length !== b.length) return -1;
   let dot = 0;
   for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
-  return dot; // Both vectors are already unit-norm per slice (max = 5.0)
+  return dot / FINGERPRINT_NORM_SQ;
 }
 
 function classifySyllableFingerprint(vec) {
@@ -156,25 +178,20 @@ function classifySyllableFingerprint(vec) {
 
   for (const [label, samples] of Object.entries(acousticTemplates)) {
     if (!Array.isArray(samples) || samples.length === 0) continue;
-    // Best match among recorded samples for this label
-    let labelMax = -Infinity;
-    for (const tmpl of samples) {
-      const score = cosineSimilarity(vec, tmpl);
-      if (score > labelMax) labelMax = score;
-    }
-    if (labelMax > bestScore) {
+    const scores = samples.map(tmpl => cosineSimilarity(vec, tmpl)).sort((a, b) => b - a);
+    const labelScore = scores.length >= 2 ? (scores[0] * 0.65 + scores[1] * 0.35) : scores[0];
+
+    if (labelScore > bestScore) {
       secondScore = bestScore;
-      bestScore = labelMax;
+      bestScore = labelScore;
       bestLabel = label;
-    } else if (labelMax > secondScore) {
-      secondScore = labelMax;
+    } else if (labelScore > secondScore) {
+      secondScore = labelScore;
     }
   }
 
   if (!bestLabel) return null;
-  // Normalized confidence (0..1)
-  const confidence = bestScore / 5.0;
-  return { label: bestLabel, confidence, margin: (bestScore - secondScore) / 5.0 };
+  return { label: bestLabel, confidence: bestScore, margin: bestScore - secondScore };
 }
 
 // ============================================================================
