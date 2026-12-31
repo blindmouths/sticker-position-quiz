@@ -68,24 +68,8 @@ function submitGuess(fromVoice = false) {
 
   if (matchedIdx !== -1) {
     const matched = requiredAnswers.splice(matchedIdx, 1)[0];
-    completedTurnAnswers.push(matched);
     input.value = '';
-    draw();
-
-    if (requiredAnswers.length > 0) {
-      feedback.style.color = 'var(--good)';
-      feedback.textContent = `Got ${matched.kind}: ${matched.number} (${matched.word})!`;
-      updatePromptLabel();
-      focusInputIfDesktop();
-    } else {
-      turnLocked = true;
-      completedCount++;
-      updateStatusBar();
-      feedback.style.color = 'var(--good)';
-      const summary = completedTurnAnswers.map(a => `${a.number} (${a.word})`).join(' → ');
-      feedback.textContent = `Correct! ${summary}`;
-      setTimeout(startTurn, 750);
-    }
+    handleSolvedAnswerMatch(matched);
   } else if (!fromVoice) {
     feedback.style.color = 'var(--bad)';
     feedback.textContent = `Not "${raw}" — try again!`;
