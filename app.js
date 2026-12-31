@@ -403,13 +403,13 @@ function buildRequiredAnswersForTurn(slots) {
 }
 
 function ensureRevealControl() {
-  const feedback = document.getElementById('feedback');
-  if (!feedback || document.getElementById('reveal-answer-wrap')) return;
+  const promptEl = document.getElementById('prompt-label');
+  if (!promptEl || document.getElementById('reveal-answer-wrap')) return;
   const wrap = document.createElement('div');
   wrap.id = 'reveal-answer-wrap';
-  wrap.style.cssText = 'margin-top: 4px; text-align: center;';
-  wrap.innerHTML = `<button type="button" id="reveal-answer-btn" onclick="revealAnswer()" style="background:none; border:none; color:var(--muted); opacity:0.55; font-size:0.75rem; text-decoration:underline; cursor:pointer; padding:2px 6px;">Reveal</button>`;
-  feedback.parentNode.insertBefore(wrap, feedback.nextSibling);
+  wrap.style.cssText = 'margin-top: 2px; text-align: center;';
+  wrap.innerHTML = `<button type="button" id="reveal-answer-btn" onclick="revealAnswer()" style="background:none; border:none; color:var(--muted); opacity:0.65; font-size:0.76rem; text-decoration:underline; cursor:pointer; padding:2px 8px;">Reveal</button>`;
+  promptEl.parentNode.insertBefore(wrap, promptEl.nextSibling);
 }
 
 function setRevealButtonVisible(visible) {
