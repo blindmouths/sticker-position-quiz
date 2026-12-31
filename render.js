@@ -643,3 +643,25 @@ window.addEventListener('touchend', e => {
     lastY = e.touches[0].clientY;
   }
 });
+// Laptop Trackpad Two-Finger Drag -> Z-Axis Steering-Wheel Rotation
+let wheelZRingTimer = null;
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  // Use dominant swipe direction (horizontal swipe left/right or vertical swipe up/down)
+  const delta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : -e.deltaY;
+  applyScreenRotation(0, 0, -delta * 0.006);
+
+  // Briefly show the subtle Z-roll trackball ring guide during trackpad twist
+  isDragging = true;
+  dragMoved = true;
+  dragZMode = true;
+  draw();
+
+  if (wheelZRingTimer) clearTimeout(wheelZRingTimer);
+  wheelZRingTimer = setTimeout(() => {
+    isDragging = false;
+    dragMoved = false;
+    dragZMode = false;
+    draw();
+  }, 180);
+}, { passive: false });
