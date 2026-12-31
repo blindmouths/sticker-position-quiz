@@ -1,4 +1,4 @@
-// UI Builder, Local WebAudio Acoustic Trainer & Live Detector for Turning Mode
+// UI Builder, Local WebAudio Acoustic Trainer & Fast Single-Syllable Detector for Turning Mode
 function ensureTurningModeUI() {
   loadAcousticTemplates();
 
@@ -31,11 +31,11 @@ function ensureTurningModeUI() {
           <label>Execution Mode</label>
           <select id="tm-exec-mode" onchange="onTurnModeSettingChange(false)">
             <option value="immediate">Immediate (Turn-by-Turn)</option>
-            <option value="buffered">Queue Sequence → Apply</option>
+            <option value="buffered">Queue Sequence → Go</option>
           </select>
         </div>
         <div class="control-group" id="tm-batch-style-group">
-          <label>Queued Apply Behavior</label>
+          <label>Queued Go Behavior</label>
           <select id="tm-batch-style" onchange="saveSettings()">
             <option value="step">Step Through Turns</option>
             <option value="instant">Jump to End State</option>
@@ -125,7 +125,7 @@ function ensureTurningModeUI() {
       <div id="tm-buffer-box" class="hidden" style="background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:6px 8px; display:flex; align-items:center; justify-content:space-between; gap:6px;">
         <div id="tm-buffer-text" style="flex:1; font-family:monospace; font-size:0.95rem; color:var(--accent); overflow-x:auto; white-space:nowrap;">(empty queue)</div>
         <button type="button" class="btn" style="padding:5px 9px; font-size:0.8rem;" onclick="deleteBufferedTurn()">Delete</button>
-        <button type="button" class="btn btn-primary" style="padding:5px 12px; font-size:0.82rem;" onclick="applyBufferedTurns()">Apply</button>
+        <button type="button" class="btn btn-primary" style="padding:5px 12px; font-size:0.82rem;" onclick="applyBufferedTurns()">Go</button>
       </div>
 
       <div style="display:flex; flex-direction:column; gap:5px;">${gridHtml}</div>
@@ -148,7 +148,7 @@ function ensureTurningModeUI() {
           </label>
         </div>
         <div style="font-size:0.76rem; color:var(--muted);">
-          Tap a syllable below and say it clearly once (record 2–3 samples per syllable for best accuracy).
+          Tap a syllable below and say it clearly once (record 2–3 samples per syllable; for "a" syllables you can record both "ah" and "uh").
         </div>
         <div id="tm-train-grid" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:4px;"></div>
         <div style="display:flex; align-items:center; gap:6px;">
@@ -256,7 +256,7 @@ function updateTurningModeUI() {
 }
 
 // ============================================================================
-// WebAudio Real-Time Syllable Capture & Training Engine
+// WebAudio Real-Time Syllable Capture & Training Engine (Fast 4-frame window)
 // ============================================================================
 let audioCtx = null;
 let micStream = null;
@@ -273,7 +273,7 @@ function renderTrainerPills() {
     const isTarget = trainingTargetLabel === lbl;
     const bg = isTarget ? '#0284c7' : (count > 0 ? '#1e293b' : '#18181b');
     const border = isTarget ? '#38bdf8' : (count > 0 ? '#0284c7' : 'var(--border)');
-    const spanStyle = lbl === 'Apply' ? 'grid-column: span 6;' : '';
+    const spanStyle = lbl === 'Go' ? 'grid-column: span 6;' : '';
     return `<button type="button" onclick="selectTrainingTarget('${lbl}')" style="${spanStyle} padding:5px 2px; border-radius:5px; border:1px solid ${border}; background:${bg}; color:var(--text); font-size:0.78rem; font-weight:700; cursor:pointer;">${lbl} <span style="color:var(--accent); font-weight:400;">(${count})</span></button>`;
   }).join('');
 
@@ -372,6 +372,7 @@ async function startAcousticEngine() {
     let capturedFrames = [];
     let inSyllable = false;
     let silenceFrames = 0;
+    let cooldownFrames = 0;
     let noiseFloor = 0.015;
     let calibrationFrames = 15;
 
@@ -406,6 +407,12 @@ async function startAcousticEngine() {
         return;
       }
 
+      if (cooldownFrames > 0) {
+        cooldownFrames--;
+        acousticLoopId = requestAnimationFrame(processAudioFrame);
+        return;
+      }
+
       const startThresh = Math.max(0.028, noiseFloor * 2.4);
       const stopThresh = Math.max(0.018, noiseFloor * 1.65);
 
@@ -429,12 +436,15 @@ async function startAcousticEngine() {
           silenceFrames = 0;
         }
 
+        // Fast 4-frame (~65ms) end-of-syllable trigger for instant response
         if ((silenceFrames >= 4 && capturedFrames.length >= 6) || capturedFrames.length >= 26) {
           const fp = extractSyllableFingerprint(capturedFrames);
           inSyllable = false;
           capturedFrames = [];
           silenceFrames = 0;
           preRoll.length = 0;
+          // Brief 5-frame (~80ms) cooldown prevents echo re-triggers while allowing rapid bursts
+          cooldownFrames = 5;
           onCapturedSyllableFingerprint(fp);
         }
       }
@@ -499,7 +509,7 @@ function onCapturedSyllableFingerprint(fp) {
   }
 
   const match = classifySyllableFingerprint(fp);
-  if (!match || match.confidence < 0.72) {
+  if (!match || match.confidence < 0.62) {
     if (fb) {
       fb.style.color = 'var(--muted)';
       fb.textContent = match ? `Low confidence (${match.label} ${Math.round(match.confidence * 100)}%)` : 'No trained voice samples yet.';
@@ -508,9 +518,9 @@ function onCapturedSyllableFingerprint(fp) {
   }
 
   const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
-  if (match.label === 'Apply') {
+  if (match.label === 'Go') {
     if (execMode === 'buffered') applyBufferedTurns();
-    if (fb) { fb.style.color = 'var(--good)'; fb.textContent = `Matched: Apply (${Math.round(match.confidence * 100)}%)`; }
+    if (fb) { fb.style.color = 'var(--good)'; fb.textContent = `Matched: Go (${Math.round(match.confidence * 100)}%)`; }
     return;
   }
 
