@@ -1,4 +1,4 @@
-// 3D Canvas Rendering + Back Mirrors + Drag-to-Rotate + Tap Hit Testing + Turn Animation
+// 3D Canvas Rendering + Screen-Space Trackball + Edge/2-Finger/Right-Click Z-Roll + Tap Hit Testing
 const canvas = document.getElementById('cubeCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -12,6 +12,48 @@ const EDGES = [
   [0,4],[1,5],[2,6],[3,7]
 ];
 
+// 3x3 Screen-Space Orientation Matrix (replaces gimbal-locked Euler updates)
+let viewMatrix = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1]
+];
+
+function multiplyMat3(A, B) {
+  const out = [[0,0,0],[0,0,0],[0,0,0]];
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      out[r][c] = A[r][0]*B[0][c] + A[r][1]*B[1][c] + A[r][2]*B[2][c];
+    }
+  }
+  return out;
+}
+
+function makeRotX(a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [[1, 0, 0], [0, c, -s], [0, s, c]];
+}
+function makeRotY(a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [[c, 0, s], [0, 1, 0], [-s, 0, c]];
+}
+function makeRotZ(a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [[c, -s, 0], [s, c, 0], [0, 0, 1]];
+}
+
+// Initialize viewMatrix from starting Euler angles (rotX, rotY, rotZ)
+function syncViewMatrixFromEuler() {
+  viewMatrix = multiplyMat3(makeRotZ(rotZ), multiplyMat3(makeRotY(rotY), makeRotX(rotX)));
+}
+
+// Pre-multiply incremental screen-space rotation around screen X, Y, or Z axes
+function applyScreenRotation(dRotX, dRotY, dRotZ) {
+  if (dRotX !== 0) viewMatrix = multiplyMat3(makeRotX(dRotX), viewMatrix);
+  if (dRotY !== 0) viewMatrix = multiplyMat3(makeRotY(dRotY), viewMatrix);
+  if (dRotZ !== 0) viewMatrix = multiplyMat3(makeRotZ(dRotZ), viewMatrix);
+}
+
 function transformPoint([x, y, z]) {
   let bx = x, by = y, bz = z;
   if (window.fixedBasis) {
@@ -20,15 +62,11 @@ function transformPoint([x, y, z]) {
     by = x * U[0] + y * U[1] + z * U[2];
     bz = x * F[0] + y * F[1] + z * F[2];
   }
-  let y1 = by * Math.cos(rotX) - bz * Math.sin(rotX);
-  let z1 = by * Math.sin(rotX) + bz * Math.cos(rotX);
-
-  let x2 = bx * Math.cos(rotY) + z1 * Math.sin(rotY);
-  let z2 = -bx * Math.sin(rotY) + z1 * Math.cos(rotY);
-
-  let x3 = x2 * Math.cos(rotZ) - y1 * Math.sin(rotZ);
-  let y3 = x2 * Math.sin(rotZ) + y1 * Math.cos(rotZ);
-  return [x3, y3, z2];
+  return [
+    viewMatrix[0][0]*bx + viewMatrix[0][1]*by + viewMatrix[0][2]*bz,
+    viewMatrix[1][0]*bx + viewMatrix[1][1]*by + viewMatrix[1][2]*bz,
+    viewMatrix[2][0]*bx + viewMatrix[2][1]*by + viewMatrix[2][2]*bz
+  ];
 }
 
 function getMirrorParams() {
@@ -253,6 +291,10 @@ function flashWrongTapOnCube(slotIdx) {
   }, 550);
 }
 
+let isDragging = false;
+let dragMoved = false;
+let dragZMode = false;
+
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -439,13 +481,68 @@ function draw() {
       }
     }
   }
+
+  // Subtle trackball ring guide while dragging near outer edge or in Z-roll mode
+  if (isDragging && dragMoved && dragZMode) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(canvas.width / 2, canvas.height / 2, Math.min(canvas.width, canvas.height) * 0.38, 0, Math.PI * 2);
+    ctx.setLineDash([4, 6]);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
-// Drag-to-Rotate + Tap Detection
-let isDragging = false;
-let dragMoved = false;
+// Screen-Space Trackball + Outer-Edge Z-Roll + Two-Finger Twist + Shift/Right-Click Z-Roll
 let downX = 0, downY = 0;
 let lastX = 0, lastY = 0;
+let lastPinchAngle = null;
+
+function getCanvasNormalizedCoords(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const radius = Math.min(rect.width, rect.height) * 0.38;
+  return {
+    nx: (clientX - cx) / radius,
+    ny: (clientY - cy) / radius,
+    cx,
+    cy
+  };
+}
+
+function applyTrackballDrag(prevClientX, prevClientY, currClientX, currClientY, forceZOnly = false) {
+  const p0 = getCanvasNormalizedCoords(prevClientX, prevClientY);
+  const p1 = getCanvasNormalizedCoords(currClientX, currClientY);
+  const r = Math.hypot(p1.nx, p1.ny);
+
+  // Smooth blend: inside r <= 0.85 -> 100% X/Y tilt; outside r >= 1.15 -> 100% Z steering-wheel roll
+  let zWeight = forceZOnly ? 1 : Math.max(0, Math.min(1, (r - 0.85) / 0.30));
+  dragZMode = zWeight > 0.35;
+
+  const dx = currClientX - prevClientX;
+  const dy = currClientY - prevClientY;
+
+  // Screen-space X/Y rotation (dragging right turns right, dragging down tilts down)
+  const dRotY = (1 - zWeight) * dx * 0.012;
+  const dRotX = (1 - zWeight) * (-dy) * 0.012;
+
+  // Steering-wheel Z-axis angle around screen center (positive = CCW in standard math, inverted for canvas Y-down)
+  let dRotZ = 0;
+  if (zWeight > 0) {
+    const a0 = Math.atan2(prevClientY - p0.cy, prevClientX - p0.cx);
+    const a1 = Math.atan2(currClientY - p1.cy, currClientX - p1.cx);
+    let da = a1 - a0;
+    while (da > Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    dRotZ = -zWeight * da;
+  }
+
+  applyScreenRotation(dRotX, dRotY, dRotZ);
+  draw();
+}
 
 function handleCanvasTapCandidate(clientX, clientY) {
   const canTap = (typeof isFindOnCubeMode === 'function' && isFindOnCubeMode()) ||
@@ -463,44 +560,86 @@ function handleCanvasTapCandidate(clientX, clientY) {
   }
 }
 
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
 canvas.addEventListener('mousedown', e => {
   isDragging = true;
   dragMoved = false;
+  dragZMode = e.shiftKey || e.button === 2;
   downX = lastX = e.clientX;
   downY = lastY = e.clientY;
 });
 window.addEventListener('mousemove', e => {
   if (!isDragging) return;
   if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) dragMoved = true;
-  rotY += (e.clientX - lastX) * 0.012;
-  rotX += (e.clientY - lastY) * 0.012;
-  lastX = e.clientX; lastY = e.clientY;
-  draw();
+  const forceZ = e.shiftKey || (e.buttons & 2) !== 0;
+  applyTrackballDrag(lastX, lastY, e.clientX, e.clientY, forceZ);
+  lastX = e.clientX;
+  lastY = e.clientY;
 });
 window.addEventListener('mouseup', e => {
-  if (isDragging && !dragMoved) {
+  if (isDragging && !dragMoved && e.button === 0) {
     handleCanvasTapCandidate(e.clientX, e.clientY);
   }
   isDragging = false;
+  dragZMode = false;
+  draw();
 });
 
 canvas.addEventListener('touchstart', e => {
+  if (e.touches.length === 2) {
+    isDragging = true;
+    dragMoved = true;
+    dragZMode = true;
+    lastPinchAngle = Math.atan2(
+      e.touches[1].clientY - e.touches[0].clientY,
+      e.touches[1].clientX - e.touches[0].clientX
+    );
+    return;
+  }
   isDragging = true;
   dragMoved = false;
+  dragZMode = false;
+  lastPinchAngle = null;
   downX = lastX = e.touches[0].clientX;
   downY = lastY = e.touches[0].clientY;
 });
 window.addEventListener('touchmove', e => {
   if (!isDragging) return;
-  if (Math.hypot(e.touches[0].clientX - downX, e.touches[0].clientY - downY) > 8) dragMoved = true;
-  rotY += (e.touches[0].clientX - lastX) * 0.012;
-  rotX += (e.touches[0].clientY - lastY) * 0.012;
-  lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
-  draw();
-});
-window.addEventListener('touchend', e => {
-  if (isDragging && !dragMoved && e.changedTouches && e.changedTouches.length > 0) {
-    handleCanvasTapCandidate(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+  if (e.touches.length === 2) {
+    e.preventDefault();
+    const angle = Math.atan2(
+      e.touches[1].clientY - e.touches[0].clientY,
+      e.touches[1].clientX - e.touches[0].clientX
+    );
+    if (lastPinchAngle !== null) {
+      let da = angle - lastPinchAngle;
+      while (da > Math.PI) da -= Math.PI * 2;
+      while (da < -Math.PI) da += Math.PI * 2;
+      dragZMode = true;
+      applyScreenRotation(0, 0, -da);
+      draw();
+    }
+    lastPinchAngle = angle;
+    return;
   }
-  isDragging = false;
+  if (Math.hypot(e.touches[0].clientX - downX, e.touches[0].clientY - downY) > 8) dragMoved = true;
+  applyTrackballDrag(lastX, lastY, e.touches[0].clientX, e.touches[0].clientY, false);
+  lastX = e.touches[0].clientX;
+  lastY = e.touches[0].clientY;
+}, { passive: false });
+window.addEventListener('touchend', e => {
+  if (e.touches.length === 0) {
+    if (isDragging && !dragMoved && e.changedTouches && e.changedTouches.length > 0) {
+      handleCanvasTapCandidate(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+    }
+    isDragging = false;
+    dragZMode = false;
+    lastPinchAngle = null;
+    draw();
+  } else if (e.touches.length === 1) {
+    lastPinchAngle = null;
+    lastX = e.touches[0].clientX;
+    lastY = e.touches[0].clientY;
+  }
 });
