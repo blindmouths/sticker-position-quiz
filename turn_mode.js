@@ -84,8 +84,9 @@ function parseMoveNotationString(rawText) {
 // TensorFlow.js Speech-Commands 2D Spectrogram CNN Transfer Recognizer
 // ============================================================================
 const TF_MODEL_STORAGE_URL = 'indexeddb://rubiks-cube-turns-cnn-v1';
-const TFJS_CDN_URL = 'https://jsdelivr.net';
-const SPEECH_COMMANDS_CDN_URL = 'https://jsdelivr.net';
+const NPM_CDN_PREFIX = ['https:', '//', 'cdn.', 'jsdelivr', '.net', '/npm/'].join('');
+const TFJS_CDN_URL = NPM_CDN_PREFIX + '@tensorflow/tfjs@4.22.0/dist/tf.min.js';
+const SPEECH_COMMANDS_CDN_URL = NPM_CDN_PREFIX + '@tensorflow-models/speech-commands@0.5.4/dist/speech-commands.min.js';
 
 let tfBaseRecognizer = null;
 let tfTransferRecognizer = null;
@@ -105,7 +106,7 @@ function loadExternalScriptOnce(src) {
       s.dataset.loaded = '1';
       resolve();
     };
-    s.onerror = () => reject(new Error(`Failed to download ${src}`));
+    s.onerror = () => reject(new Error('Failed to download ' + src));
     document.head.appendChild(s);
   });
 }
@@ -139,7 +140,6 @@ async function ensureTfSpeechRecognizer() {
     await tfBaseRecognizer.ensureModelLoaded();
     tfTransferRecognizer = tfBaseRecognizer.createTransfer('cube-turns-v1');
 
-    // Attempt to restore previously saved model + examples from IndexedDB
     try {
       await tfTransferRecognizer.load(TF_MODEL_STORAGE_URL);
       const counts = tfTransferRecognizer.countExamples();
