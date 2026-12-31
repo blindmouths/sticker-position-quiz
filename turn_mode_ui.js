@@ -150,7 +150,7 @@ function ensureTurningModeUI() {
           </label>
         </div>
         <div style="font-size:0.75rem; color:var(--muted);">
-          1) Adjust <strong>Mic Gate</strong> so the bar stays gray when quiet. 2) Say each syllable 3–4 times (both "ah" &amp; "uh" for "a"). 3) Tap <strong>Train &amp; Save</strong>.
+          Tap a syllable below to start recording it (3–4 samples each; both "ah" &amp; "uh" for "a"). Tap <strong>Train &amp; Save</strong> when done (automatically stops recording).
         </div>
         <div id="tm-train-grid" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:4px;"></div>
         <div style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:var(--muted);">
@@ -275,6 +275,7 @@ let analyserNode = null;
 let acousticLoopId = null;
 let isMicRunning = false;
 let trainingTargetLabel = null;
+let lastSelectedPillLabel = ALL_VOICE_LABELS[0];
 let lastLiveSpectrogram = null;
 let lastLiveMatchedLabel = null;
 let lastLiveWasBuffered = false;
@@ -284,16 +285,17 @@ function renderTrainerPills() {
   if (!grid) return;
   grid.innerHTML = ALL_VOICE_LABELS.map(lbl => {
     const count = (cnnSamples[lbl] || []).length;
-    const isTarget = trainingTargetLabel === lbl;
-    const bg = isTarget ? '#0284c7' : (count > 0 ? '#1e293b' : '#18181b');
-    const border = isTarget ? '#38bdf8' : (count > 0 ? '#0284c7' : 'var(--border)');
+    const isActivelyRecording = trainingTargetLabel === lbl && isMicRunning;
+    const isSelected = lastSelectedPillLabel === lbl;
+    const bg = isActivelyRecording ? '#0284c7' : (isSelected ? '#1e3a5f' : (count > 0 ? '#1e293b' : '#18181b'));
+    const border = isActivelyRecording ? '#38bdf8' : (isSelected ? '#60a5fa' : (count > 0 ? '#0284c7' : 'var(--border)'));
     const spanStyle = lbl === 'Go' ? 'grid-column: span 6;' : '';
     return `<button type="button" onclick="selectTrainingTarget('${lbl}')" style="${spanStyle} padding:5px 2px; border-radius:5px; border:1px solid ${border}; background:${bg}; color:var(--text); font-size:0.78rem; font-weight:700; cursor:pointer;">${lbl} <span style="color:var(--accent); font-weight:400;">(${count})</span></button>`;
   }).join('');
 
   const singleBtn = document.getElementById('tm-clear-single-btn');
   if (singleBtn) {
-    const activeLbl = trainingTargetLabel || ALL_VOICE_LABELS[0];
+    const activeLbl = trainingTargetLabel || lastSelectedPillLabel || ALL_VOICE_LABELS[0];
     const activeCount = (cnnSamples[activeLbl] || []).length;
     singleBtn.textContent = `Clear ${activeLbl}`;
     singleBtn.disabled = activeCount === 0;
@@ -308,41 +310,63 @@ async function toggleVoiceTrainerPanel(forceOpen = null) {
   panel.classList.toggle('hidden', !shouldOpen);
   if (shouldOpen) {
     if (fixBar) fixBar.classList.add('hidden');
+    // Stop any live mic when opening trainer so nothing records until user taps a syllable pill
+    if (isMicRunning) stopOnsetAudioEngine();
+    trainingTargetLabel = null;
     await ensureOnsetCnnReady();
-    if (!trainingTargetLabel) trainingTargetLabel = ALL_VOICE_LABELS[0];
     renderTrainerPills();
-    if (!isMicRunning) startOnsetAudioEngine();
+    const fb = document.getElementById('tm-feedback');
+    if (fb) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = 'Tap any syllable pill below to start recording it.';
+    }
   } else {
     trainingTargetLabel = null;
+    if (isMicRunning) stopOnsetAudioEngine();
     renderTrainerPills();
   }
 }
 
 function selectTrainingTarget(lbl) {
+  // Tapping the currently recording pill again pauses recording without leaving the trainer
+  if (trainingTargetLabel === lbl && isMicRunning) {
+    trainingTargetLabel = null;
+    stopOnsetAudioEngine();
+    renderTrainerPills();
+    const fb = document.getElementById('tm-feedback');
+    if (fb) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = 'Paused recording. Tap a syllable pill to resume or tap Train & Save.';
+    }
+    return;
+  }
+
+  lastSelectedPillLabel = lbl;
   trainingTargetLabel = lbl;
   renderTrainerPills();
   const fb = document.getElementById('tm-feedback');
   if (fb) {
     fb.style.color = 'var(--accent)';
-    fb.textContent = `Say "${lbl}" clearly now...`;
+    fb.textContent = `Recording "${lbl}" — speak clearly now (tap "${lbl}" again to pause)...`;
   }
   if (!isMicRunning) startOnsetAudioEngine();
 }
 
 function resetSelectedCnnClass() {
-  const lbl = trainingTargetLabel || ALL_VOICE_LABELS[0];
+  const lbl = trainingTargetLabel || lastSelectedPillLabel || ALL_VOICE_LABELS[0];
   delete cnnSamples[lbl];
   saveCnnSamplesToStorage();
   renderTrainerPills();
   const fb = document.getElementById('tm-feedback');
   if (fb) {
     fb.style.color = 'var(--accent)';
-    fb.textContent = `Cleared "${lbl}" — say "${lbl}" now to re-record...`;
+    fb.textContent = `Cleared "${lbl}". Tap "${lbl}" to record new samples.`;
   }
-  if (!isMicRunning) startOnsetAudioEngine();
 }
 
 async function resetAllCnnSamples() {
+  trainingTargetLabel = null;
+  if (isMicRunning) stopOnsetAudioEngine();
   await clearAllCnnData();
   renderTrainerPills();
   const fb = document.getElementById('tm-feedback');
@@ -350,6 +374,11 @@ async function resetAllCnnSamples() {
 }
 
 async function runOnsetCnnTraining() {
+  // Immediately stop training mic so no stray speech or button-tap sounds record during/after training
+  trainingTargetLabel = null;
+  if (isMicRunning) stopOnsetAudioEngine();
+  renderTrainerPills();
+
   const fb = document.getElementById('tm-feedback');
   const btn = document.getElementById('tm-train-model-btn');
   if (btn) btn.disabled = true;
@@ -363,7 +392,7 @@ async function runOnsetCnnTraining() {
     });
     if (fb) {
       fb.style.color = 'var(--good)';
-      fb.textContent = 'Onset CNN trained & saved! Tap Done or Mic.';
+      fb.textContent = 'Onset CNN trained & saved (mic stopped)! Tap Done or Mic.';
     }
   } catch (err) {
     if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = err.message || 'Training failed.'; }
@@ -429,7 +458,9 @@ function showQuickFixBar(matchedLabel) {
 
 async function toggleOnsetCnnMic() {
   if (isMicRunning) {
+    trainingTargetLabel = null;
     stopOnsetAudioEngine();
+    renderTrainerPills();
     return;
   }
   await ensureOnsetCnnReady();
@@ -607,13 +638,14 @@ function onCapturedOnsetSpectrogram(spec) {
     if (autoAdv) {
       const idx = ALL_VOICE_LABELS.indexOf(savedLbl);
       trainingTargetLabel = ALL_VOICE_LABELS[(idx + 1) % ALL_VOICE_LABELS.length];
+      lastSelectedPillLabel = trainingTargetLabel;
     }
     renderTrainerPills();
     if (fb) {
       fb.style.color = 'var(--good)';
       fb.textContent = autoAdv
         ? `Saved "${savedLbl}"! Next: say "${trainingTargetLabel}"...`
-        : `Saved "${savedLbl}" (${cnnSamples[savedLbl].length} total) — tap Train & Save when ready.`;
+        : `Saved "${savedLbl}" (${cnnSamples[savedLbl].length} total) — tap "${savedLbl}" to pause or Train & Save.`;
     }
     return;
   }
