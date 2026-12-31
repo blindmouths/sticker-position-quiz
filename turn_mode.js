@@ -85,7 +85,6 @@ function parseMoveNotationString(rawText) {
 // ============================================================================
 function parseWhisperSyllableOutput(transcript) {
   if (!transcript) return [];
-  // Strip Whisper bracketed non-speech tags like [BLANK_AUDIO], (music), etc.
   const noTags = transcript.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ');
   const words = noTags.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
   const parsed = [];
@@ -222,7 +221,6 @@ async function ensureWhisperTinyReady() {
       }
     );
 
-    // Pre-encode CV syllable prompt so Whisper stays biased toward your syllable vocabulary
     try {
       if (whisperTranscriber.tokenizer && typeof whisperTranscriber.tokenizer.get_prompt_ids === 'function') {
         whisperPromptTokenIds = whisperTranscriber.tokenizer.get_prompt_ids(
@@ -255,9 +253,8 @@ async function ensureWhisperTinyReady() {
 
 async function transcribeFloat32AudioWithWhisper(audio16k) {
   const pipe = await ensureWhisperTinyReady();
+  // English-only .en models must NOT pass language or task options
   const opts = {
-    language: 'english',
-    task: 'transcribe',
     chunk_length_s: 10,
     stride_length_s: 2,
     return_timestamps: false
