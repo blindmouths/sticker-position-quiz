@@ -136,10 +136,7 @@ function ensureTurningModeUI() {
       </div>
 
       <div style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:var(--muted);">
-        <select id="tm-whisper-model" onchange="onWhisperModelChange()" style="background:#18181b; color:var(--text); border:1px solid var(--border); border-radius:5px; padding:3px 5px; font-size:0.74rem;">
-          <option value="Xenova/whisper-tiny.en">Tiny (Fast)</option>
-          <option value="Xenova/whisper-base.en">Base (Accurate)</option>
-        </select>
+        <span style="white-space:nowrap; font-weight:600; color:var(--text);">Syllable-Locked Tiny</span>
         <span style="white-space:nowrap;">Gate:</span>
         <input type="range" id="tm-mic-gate" min="0.02" max="0.16" step="0.005" value="0.045" style="flex:1;" />
         <div style="width:55px; height:6px; background:#27272a; border-radius:3px; overflow:hidden;">
