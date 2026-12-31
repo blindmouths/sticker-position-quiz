@@ -88,11 +88,11 @@ const CNN_SAMPLES_KEY = 'rubiks_onset_cnn_samples_v1';
 const NPM_CDN_PREFIX = ['https:', '//', 'cdn.', 'jsdelivr', '.net', '/npm/'].join('');
 const TFJS_CDN_URL = NPM_CDN_PREFIX + '@tensorflow/tfjs@4.22.0/dist/tf.min.js';
 
-const SPEC_TIME_STEPS = 24; // Fixed 24 frames (~380ms) aligned cleanly on consonant onset
-const SPEC_FREQ_BINS = 32;  // 32 log-spaced frequency bands (130Hz - 7.5kHz)
+const SPEC_TIME_STEPS = 24;
+const SPEC_FREQ_BINS = 32;
 
 let cnnModel = null;
-let cnnSamples = {}; // { label: [ flatFloatArray(24*32), ... ] }
+let cnnSamples = {};
 let tfLoadPromise = null;
 
 function loadExternalScriptOnce(src) {
@@ -141,6 +141,12 @@ async function ensureOnsetCnnReady() {
     }
     await loadExternalScriptOnce(TFJS_CDN_URL);
 
+    // Use reliable CPU backend so iOS Safari WebGL never stalls during CNN training
+    try {
+      await tf.setBackend('cpu');
+      await tf.ready();
+    } catch (e) {}
+
     try {
       cnnModel = await tf.loadLayersModel(CNN_MODEL_URL);
       if (fb) {
@@ -162,11 +168,15 @@ async function ensureOnsetCnnReady() {
     return await tfLoadPromise;
   } catch (err) {
     tfLoadPromise = null;
+    const fb = document.getElementById('tm-feedback');
+    if (fb) {
+      fb.style.color = 'var(--bad)';
+      fb.textContent = err.message || 'Failed to load neural engine.';
+    }
     throw err;
   }
 }
 
-// Convert captured raw FFT frames into an onset-aligned, zero-mean unit-variance 24x32 2D spectrogram
 function buildOnsetAlignedSpectrogram(rawFrames) {
   if (!rawFrames || rawFrames.length < 6) return null;
 
@@ -174,13 +184,11 @@ function buildOnsetAlignedSpectrogram(rawFrames) {
   const peak = Math.max(...energies);
   if (peak < 25) return null;
 
-  // Align strictly to exact consonant onset (where energy rises past 22% of peak, minus 2 pre-roll frames)
   let onsetIdx = 0;
   while (onsetIdx < rawFrames.length - 5 && energies[onsetIdx] < peak * 0.22) onsetIdx++;
   const start = Math.max(0, onsetIdx - 2);
   const aligned = rawFrames.slice(start, start + SPEC_TIME_STEPS);
 
-  // Pad trailing frames with quiet baseline if utterance was shorter than 24 frames
   const out = new Array(SPEC_TIME_STEPS * SPEC_FREQ_BINS).fill(0);
   let sum = 0;
   let count = 0;
@@ -195,7 +203,6 @@ function buildOnsetAlignedSpectrogram(rawFrames) {
     }
   }
 
-  // Z-score normalize across the 2D spectrogram so volume differences don't affect CNN
   const mean = sum / count;
   let sqSum = 0;
   for (let i = 0; i < out.length; i++) {
@@ -210,9 +217,18 @@ function buildOnsetAlignedSpectrogram(rawFrames) {
   return out;
 }
 
-// Build & train a compact 2D Convolutional Neural Network over the 24x32 spectrograms
 async function trainOnsetCnnModel(onEpochProgress = null) {
+  const fb = document.getElementById('tm-feedback');
+  if (fb) {
+    fb.style.color = 'var(--accent)';
+    fb.textContent = 'Preparing training data...';
+  }
+
   await ensureOnsetCnnReady();
+  try {
+    await tf.setBackend('cpu');
+    await tf.ready();
+  } catch (e) {}
 
   const xsList = [];
   const ysList = [];
@@ -225,7 +241,6 @@ async function trainOnsetCnnModel(onEpochProgress = null) {
       xsList.push(spec);
       ysList.push(classIdx);
 
-      // Data augmentation: +1 and -1 time-frame shift so slight onset jitter never fools the CNN
       const shiftPlus = new Array(spec.length).fill(0);
       const shiftMinus = new Array(spec.length).fill(0);
       for (let t = 0; t < SPEC_TIME_STEPS; t++) {
@@ -252,26 +267,26 @@ async function trainOnsetCnnModel(onEpochProgress = null) {
   const model = tf.sequential();
   model.add(tf.layers.conv2d({
     inputShape: [SPEC_TIME_STEPS, SPEC_FREQ_BINS, 1],
-    filters: 16,
+    filters: 12,
     kernelSize: [3, 3],
     activation: 'relu',
     padding: 'same'
   }));
   model.add(tf.layers.maxPooling2d({ poolSize: [2, 2] }));
   model.add(tf.layers.conv2d({
-    filters: 32,
+    filters: 24,
     kernelSize: [3, 3],
     activation: 'relu',
     padding: 'same'
   }));
   model.add(tf.layers.maxPooling2d({ poolSize: [2, 2] }));
   model.add(tf.layers.flatten());
-  model.add(tf.layers.dropout({ rate: 0.3 }));
-  model.add(tf.layers.dense({ units: 48, activation: 'relu' }));
+  model.add(tf.layers.dropout({ rate: 0.25 }));
+  model.add(tf.layers.dense({ units: 40, activation: 'relu' }));
   model.add(tf.layers.dense({ units: ALL_VOICE_LABELS.length, activation: 'softmax' }));
 
   model.compile({
-    optimizer: tf.train.adam(0.002),
+    optimizer: tf.train.adam(0.0025),
     loss: 'sparseCategoricalCrossentropy',
     metrics: ['accuracy']
   });
@@ -285,12 +300,13 @@ async function trainOnsetCnnModel(onEpochProgress = null) {
   const xsTensor = tf.tensor4d(xData, [numExamples, SPEC_TIME_STEPS, SPEC_FREQ_BINS, 1]);
   const ysTensor = tf.tensor1d(new Float32Array(ysList), 'float32');
 
-  const totalEpochs = 35;
+  const totalEpochs = 30;
   try {
     await model.fit(xsTensor, ysTensor, {
       epochs: totalEpochs,
       batchSize: Math.min(16, numExamples),
       shuffle: true,
+      yieldEvery: 'epoch',
       callbacks: {
         onEpochEnd: async (epoch, logs) => {
           if (onEpochProgress) onEpochProgress(epoch + 1, totalEpochs, logs);
