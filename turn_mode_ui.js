@@ -1,5 +1,7 @@
-// UI Builder, Instant Multi-Syllable Closed-Set Voice Listener, and Live State Renderer for Turning Mode
+// UI Builder, Local WebAudio Acoustic Trainer & Live Detector for Turning Mode
 function ensureTurningModeUI() {
+  loadAcousticTemplates();
+
   const modeSel = document.getElementById('quiz-mode');
   if (modeSel && ![...modeSel.options].some(o => o.value === 'turn')) {
     const opt = document.createElement('option');
@@ -128,14 +130,35 @@ function ensureTurningModeUI() {
 
       <div style="display:flex; flex-direction:column; gap:5px;">${gridHtml}</div>
 
-      <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap:6px;">
-        <button type="button" class="btn" id="tm-undo-btn" style="padding:7px 4px; font-size:0.84rem;" onclick="undoTurnModeMove()">Undo</button>
-        <button type="button" class="btn" id="tm-redo-btn" style="padding:7px 4px; font-size:0.84rem;" onclick="redoTurnModeMove()">Redo</button>
-        <button type="button" class="btn" id="tm-mic-btn" style="padding:7px 4px; font-size:0.84rem;" onclick="toggleTurnModeVoice()">Mic</button>
-        <button type="button" class="btn" style="padding:7px 4px; font-size:0.84rem;" onclick="initTurnModeSession()">Reset</button>
+      <div style="display:grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap:5px;">
+        <button type="button" class="btn" id="tm-undo-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="undoTurnModeMove()">Undo</button>
+        <button type="button" class="btn" id="tm-redo-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="redoTurnModeMove()">Redo</button>
+        <button type="button" class="btn" id="tm-mic-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="toggleAcousticMic()">Mic</button>
+        <button type="button" class="btn" id="tm-train-btn" style="padding:7px 2px; font-size:0.82rem;" onclick="toggleVoiceTrainerPanel()">Train</button>
+        <button type="button" class="btn" style="padding:7px 2px; font-size:0.82rem;" onclick="initTurnModeSession()">Reset</button>
       </div>
 
       <div id="tm-feedback" style="min-height:18px; text-align:center; font-size:0.82rem; color:var(--muted);"></div>
+
+      <div id="tm-trainer-panel" class="hidden" style="background:#121215; border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:0.82rem; font-weight:700; color:var(--text);">Local Voice Trainer</span>
+          <label style="font-size:0.76rem; color:var(--muted); display:flex; align-items:center; gap:4px; cursor:pointer;">
+            <input type="checkbox" id="tm-train-auto" checked /> Auto-advance
+          </label>
+        </div>
+        <div style="font-size:0.76rem; color:var(--muted);">
+          Tap a syllable below and say it clearly once (record 2–3 samples per syllable for best accuracy).
+        </div>
+        <div id="tm-train-grid" style="display:grid; grid-template-columns: repeat(6, 1fr); gap:4px;"></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <div style="flex:1; height:6px; background:#27272a; border-radius:3px; overflow:hidden;">
+            <div id="tm-vu-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.04s;"></div>
+          </div>
+          <button type="button" class="btn" style="padding:4px 8px; font-size:0.75rem;" onclick="resetAllVoiceSamples()">Clear Samples</button>
+          <button type="button" class="btn btn-primary" style="padding:4px 10px; font-size:0.75rem;" onclick="toggleVoiceTrainerPanel(false)">Done</button>
+        </div>
+      </div>
 
       <div id="tm-displays-box" style="display:flex; flex-direction:column; gap:6px;">
         <div id="tm-scramble-display" class="hidden" style="background:#121215; border:1px solid var(--border); border-radius:6px; padding:6px 8px; font-size:0.82rem; word-break:break-word;"></div>
@@ -149,6 +172,7 @@ function ensureTurningModeUI() {
       </div>
     `;
     canvasEl.parentNode.insertBefore(ws, canvasEl.nextSibling);
+    renderTrainerPills();
   }
 }
 
@@ -230,112 +254,258 @@ function updateTurningModeUI() {
   }
 }
 
-// Instant Multi-Syllable Voice Recognition for Turning Mode (say "apply" to execute queued moves)
-let tmRecognition = null;
-let tmListening = false;
-let tmWantListening = false;
-let tmAppliedCountByResult = {};
-let tmPendingTimers = {};
+// ============================================================================
+// WebAudio Real-Time Syllable Capture & Training Engine
+// ============================================================================
+let audioCtx = null;
+let micStream = null;
+let analyserNode = null;
+let acousticLoopId = null;
+let isMicRunning = false;
+let trainingTargetLabel = null;
 
-function processResultWordSlice(resultIdx, rawWords, isFinal) {
-  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
-  const alreadyDone = tmAppliedCountByResult[resultIdx] || 0;
-  if (rawWords.length <= alreadyDone) return;
+function renderTrainerPills() {
+  const grid = document.getElementById('tm-train-grid');
+  if (!grid) return;
+  grid.innerHTML = ALL_VOICE_LABELS.map(lbl => {
+    const count = (acousticTemplates[lbl] || []).length;
+    const isTarget = trainingTargetLabel === lbl;
+    const bg = isTarget ? '#0284c7' : (count > 0 ? '#1e293b' : '#18181b');
+    const border = isTarget ? '#38bdf8' : (count > 0 ? '#0284c7' : 'var(--border)');
+    const spanStyle = lbl === 'Apply' ? 'grid-column: span 6;' : '';
+    return `<button type="button" onclick="selectTrainingTarget('${lbl}')" style="${spanStyle} padding:5px 2px; border-radius:5px; border:1px solid ${border}; background:${bg}; color:var(--text); font-size:0.78rem; font-weight:700; cursor:pointer;">${lbl} <span style="color:var(--accent); font-weight:400;">(${count})</span></button>`;
+  }).join('');
+}
 
-  // On interim frames, commit all completed words before the currently-forming last word,
-  // and commit the last word immediately once it has >= 2 letters (full CV syllable) or on final
-  const lastWord = rawWords[rawWords.length - 1];
-  const commitLimit = (isFinal || lastWord.length >= 2) ? rawWords.length : rawWords.length - 1;
-  if (commitLimit <= alreadyDone) return;
-
-  const newWords = rawWords.slice(alreadyDone, commitLimit).join(' ');
-  const actions = parseSpokenTurnSyllables(newWords);
-  tmAppliedCountByResult[resultIdx] = commitLimit;
-
-  const fb = document.getElementById('tm-feedback');
-  const mappedLabels = [];
-  for (const act of actions) {
-    if (act.move) {
-      handleTurnModeInput(act.move);
-      mappedLabels.push(moveToSyllable(act.move));
-    } else if (act.command === 'apply' && execMode === 'buffered') {
-      applyBufferedTurns();
-      mappedLabels.push('Apply');
-    }
-  }
-
-  const fullText = rawWords.join(' ');
-  if (fb && fullText) {
-    fb.style.color = 'var(--accent)';
-    fb.textContent = mappedLabels.length > 0
-      ? `Heard "${fullText}" → ${mappedLabels.join(' ')}`
-      : `Heard "${fullText}"`;
+function toggleVoiceTrainerPanel(forceOpen = null) {
+  const panel = document.getElementById('tm-trainer-panel');
+  if (!panel) return;
+  const shouldOpen = forceOpen !== null ? forceOpen : panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !shouldOpen);
+  if (shouldOpen) {
+    if (!trainingTargetLabel) trainingTargetLabel = ALL_VOICE_LABELS[0];
+    renderTrainerPills();
+    if (!isMicRunning) startAcousticEngine();
+  } else {
+    trainingTargetLabel = null;
+    renderTrainerPills();
   }
 }
 
-function toggleTurnModeVoice() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function selectTrainingTarget(lbl) {
+  trainingTargetLabel = lbl;
+  renderTrainerPills();
   const fb = document.getElementById('tm-feedback');
-  if (!SR) {
-    if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = 'Voice input not supported in this browser.'; }
+  if (fb) {
+    fb.style.color = 'var(--accent)';
+    fb.textContent = `Say "${lbl}" clearly now...`;
+  }
+  if (!isMicRunning) startAcousticEngine();
+}
+
+function resetAllVoiceSamples() {
+  clearAcousticTemplates();
+  renderTrainerPills();
+  const fb = document.getElementById('tm-feedback');
+  if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Cleared all recorded voice samples.'; }
+}
+
+function toggleAcousticMic() {
+  if (isMicRunning) {
+    stopAcousticEngine();
+  } else {
+    const totalSamples = Object.values(acousticTemplates).reduce((sum, arr) => sum + (arr ? arr.length : 0), 0);
+    if (totalSamples === 0) {
+      toggleVoiceTrainerPanel(true);
+      const fb = document.getElementById('tm-feedback');
+      if (fb) { fb.style.color = 'var(--accent)'; fb.textContent = 'Record at least a few syllables first — say "Ta" now!'; }
+      return;
+    }
+    startAcousticEngine();
+  }
+}
+
+async function startAcousticEngine() {
+  const fb = document.getElementById('tm-feedback');
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    });
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AudioCtx();
+    const source = audioCtx.createMediaStreamSource(micStream);
+    analyserNode = audioCtx.createAnalyser();
+    analyserNode.fftSize = 512;
+    analyserNode.smoothingTimeConstant = 0.25;
+    source.connect(analyserNode);
+
+    isMicRunning = true;
+    const btn = document.getElementById('tm-mic-btn');
+    if (btn) { btn.classList.add('listening'); btn.textContent = 'Stop'; }
+
+    const freqData = new Uint8Array(analyserNode.frequencyBinCount);
+    const timeData = new Uint8Array(analyserNode.fftSize);
+
+    // Pre-roll ring buffer (keeps 4 frames ~65ms before threshold trigger so initial consonant burst T/R/B/G/J/L is captured!)
+    const preRoll = [];
+    let capturedFrames = [];
+    let inSyllable = false;
+    let silenceFrames = 0;
+    let noiseFloor = 0.015;
+    let calibrationFrames = 15;
+
+    function processAudioFrame() {
+      if (!isMicRunning || !analyserNode) return;
+      analyserNode.getByteTimeDomainData(timeData);
+      analyserNode.getByteFrequencyData(freqData);
+
+      // Compute RMS energy
+      let sumSq = 0;
+      for (let i = 0; i < timeData.length; i++) {
+        const norm = (timeData[i] - 128) / 128;
+        sumSq += norm * norm;
+      }
+      const rms = Math.sqrt(sumSq / timeData.length);
+
+      // Update VU meter if trainer is open
+      const vu = document.getElementById('tm-vu-bar');
+      if (vu) vu.style.width = `${Math.min(100, Math.round(rms * 450))}%`;
+
+      // Compress 256 FFT bins into 24 logarithmic-spaced speech bands (covering ~150Hz to ~5.5kHz)
+      const bands = new Array(24).fill(0);
+      for (let b = 0; b < 24; b++) {
+        const lo = Math.floor(2 + Math.pow(b / 24, 1.55) * 115);
+        const hi = Math.max(lo + 1, Math.floor(2 + Math.pow((b + 1) / 24, 1.55) * 115));
+        let acc = 0;
+        for (let k = lo; k < hi && k < freqData.length; k++) acc += freqData[k];
+        bands[b] = acc / (hi - lo);
+      }
+
+      if (calibrationFrames > 0) {
+        noiseFloor = noiseFloor * 0.8 + rms * 0.2;
+        calibrationFrames--;
+        acousticLoopId = requestAnimationFrame(processAudioFrame);
+        return;
+      }
+
+      const startThresh = Math.max(0.028, noiseFloor * 2.4);
+      const stopThresh = Math.max(0.018, noiseFloor * 1.65);
+
+      if (!inSyllable) {
+        // Slowly adapt noise floor during quiet moments
+        if (rms < startThresh * 0.7) {
+          noiseFloor = noiseFloor * 0.97 + rms * 0.03;
+        }
+        preRoll.push(bands);
+        if (preRoll.length > 4) preRoll.shift();
+
+        if (rms > startThresh) {
+          inSyllable = true;
+          silenceFrames = 0;
+          capturedFrames = [...preRoll, bands];
+        }
+      } else {
+        capturedFrames.push(bands);
+        if (rms < stopThresh) {
+          silenceFrames++;
+        } else {
+          silenceFrames = 0;
+        }
+
+        // End syllable after ~65ms of drop (4 frames) or max 420ms (26 frames) so rapid bursts split cleanly
+        if ((silenceFrames >= 4 && capturedFrames.length >= 6) || capturedFrames.length >= 26) {
+          const fp = extractSyllableFingerprint(capturedFrames);
+          inSyllable = false;
+          capturedFrames = [];
+          silenceFrames = 0;
+          preRoll.length = 0;
+          onCapturedSyllableFingerprint(fp);
+        }
+      }
+
+      acousticLoopId = requestAnimationFrame(processAudioFrame);
+    }
+
+    if (fb && !trainingTargetLabel) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = 'Acoustic mic active — speak syllables clearly...';
+    }
+    acousticLoopId = requestAnimationFrame(processAudioFrame);
+  } catch (err) {
+    if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = 'Microphone access denied or unavailable.'; }
+  }
+}
+
+function stopAcousticEngine() {
+  isMicRunning = false;
+  if (acousticLoopId) {
+    cancelAnimationFrame(acousticLoopId);
+    acousticLoopId = null;
+  }
+  if (micStream) {
+    micStream.getTracks().forEach(t => t.stop());
+    micStream = null;
+  }
+  if (audioCtx) {
+    audioCtx.close().catch(() => {});
+    audioCtx = null;
+  }
+  analyserNode = null;
+  const btn = document.getElementById('tm-mic-btn');
+  if (btn) { btn.classList.remove('listening'); btn.textContent = 'Mic'; }
+  const vu = document.getElementById('tm-vu-bar');
+  if (vu) vu.style.width = '0%';
+}
+
+function onCapturedSyllableFingerprint(fp) {
+  if (!fp || !isTurningMode()) return;
+  const fb = document.getElementById('tm-feedback');
+
+  // If trainer panel is open with an active target syllable, save this recording as a template
+  if (trainingTargetLabel) {
+    if (!acousticTemplates[trainingTargetLabel]) acousticTemplates[trainingTargetLabel] = [];
+    acousticTemplates[trainingTargetLabel].push(fp);
+    saveAcousticTemplates();
+
+    const savedLbl = trainingTargetLabel;
+    const autoAdv = document.getElementById('tm-train-auto')?.checked;
+    if (autoAdv) {
+      const idx = ALL_VOICE_LABELS.indexOf(savedLbl);
+      trainingTargetLabel = ALL_VOICE_LABELS[(idx + 1) % ALL_VOICE_LABELS.length];
+    }
+    renderTrainerPills();
+    if (fb) {
+      fb.style.color = 'var(--good)';
+      fb.textContent = autoAdv
+        ? `Saved "${savedLbl}"! Next: say "${trainingTargetLabel}"...`
+        : `Saved sample for "${savedLbl}" (${acousticTemplates[savedLbl].length} total).`;
+    }
     return;
   }
 
-  if (!tmRecognition) {
-    tmRecognition = new SR();
-    tmRecognition.lang = 'en-US';
-    tmRecognition.continuous = true;
-    tmRecognition.interimResults = true;
-    tmRecognition.maxAlternatives = 1;
-
-    tmRecognition.onstart = () => {
-      tmListening = true;
-      tmAppliedCountByResult = {};
-      const btn = document.getElementById('tm-mic-btn');
-      if (btn) { btn.classList.add('listening'); btn.textContent = 'Stop'; }
-      if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Listening (say turns, or "apply" to run queue)...'; }
-    };
-
-    tmRecognition.onend = () => {
-      tmListening = false;
-      const btn = document.getElementById('tm-mic-btn');
-      if (btn) { btn.classList.remove('listening'); btn.textContent = 'Mic'; }
-      if (tmWantListening && isTurningMode()) {
-        try { tmRecognition.start(); } catch (e) {}
-      }
-    };
-
-    tmRecognition.onresult = (event) => {
-      if (!isTurningMode()) return;
-
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        const transcript = res[0].transcript.trim();
-        const rawWords = transcript.split(/\s+/).filter(Boolean);
-        if (rawWords.length === 0) continue;
-
-        if (tmPendingTimers[i]) {
-          clearTimeout(tmPendingTimers[i]);
-          delete tmPendingTimers[i];
-        }
-
-        if (res.isFinal) {
-          processResultWordSlice(i, rawWords, true);
-        } else {
-          // Tiny 110ms settle window so "the" doesn't lock before "ba/ra/ga" finishes forming
-          tmPendingTimers[i] = setTimeout(() => {
-            processResultWordSlice(i, rawWords, false);
-          }, 110);
-        }
-      }
-    };
+  // Otherwise classify live against trained templates
+  const match = classifySyllableFingerprint(fp);
+  if (!match || match.confidence < 0.72) {
+    if (fb) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = match ? `Low confidence (${match.label} ${Math.round(match.confidence * 100)}%)` : 'No trained voice samples yet.';
+    }
+    return;
   }
 
-  if (tmListening || tmWantListening) {
-    tmWantListening = false;
-    try { tmRecognition.stop(); } catch (e) {}
-  } else {
-    tmWantListening = true;
-    try { tmRecognition.start(); } catch (e) {}
+  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
+  if (match.label === 'Apply') {
+    if (execMode === 'buffered') applyBufferedTurns();
+    if (fb) { fb.style.color = 'var(--good)'; fb.textContent = `Matched: Apply (${Math.round(match.confidence * 100)}%)`; }
+    return;
+  }
+
+  const moves = parseMoveNotationString(match.label);
+  if (moves.length > 0) {
+    handleTurnModeInput(moves[0]);
+    if (fb) {
+      fb.style.color = 'var(--good)';
+      fb.textContent = `Matched: ${match.label} (${Math.round(match.confidence * 100)}%)`;
+    }
   }
 }
