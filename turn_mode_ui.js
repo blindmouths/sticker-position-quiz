@@ -1,4 +1,4 @@
-// UI Builder, Instant Closed-Set Voice Listener, and Live State Renderer for Turning Mode
+// UI Builder, Instant Multi-Syllable Closed-Set Voice Listener, and Live State Renderer for Turning Mode
 function ensureTurningModeUI() {
   const modeSel = document.getElementById('quiz-mode');
   if (modeSel && ![...modeSel.options].some(o => o.value === 'turn')) {
@@ -29,11 +29,11 @@ function ensureTurningModeUI() {
           <label>Execution Mode</label>
           <select id="tm-exec-mode" onchange="onTurnModeSettingChange(false)">
             <option value="immediate">Immediate (Turn-by-Turn)</option>
-            <option value="buffered">Queue Sequence → Go</option>
+            <option value="buffered">Queue Sequence → Apply</option>
           </select>
         </div>
         <div class="control-group" id="tm-batch-style-group">
-          <label>Queued Go Behavior</label>
+          <label>Queued Apply Behavior</label>
           <select id="tm-batch-style" onchange="saveSettings()">
             <option value="step">Step Through Turns</option>
             <option value="instant">Jump to End State</option>
@@ -123,7 +123,7 @@ function ensureTurningModeUI() {
       <div id="tm-buffer-box" class="hidden" style="background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:6px 8px; display:flex; align-items:center; justify-content:space-between; gap:6px;">
         <div id="tm-buffer-text" style="flex:1; font-family:monospace; font-size:0.95rem; color:var(--accent); overflow-x:auto; white-space:nowrap;">(empty queue)</div>
         <button type="button" class="btn" style="padding:5px 9px; font-size:0.8rem;" onclick="deleteBufferedTurn()">Delete</button>
-        <button type="button" class="btn btn-primary" style="padding:5px 12px; font-size:0.82rem;" onclick="applyBufferedTurns()">Go</button>
+        <button type="button" class="btn btn-primary" style="padding:5px 12px; font-size:0.82rem;" onclick="applyBufferedTurns()">Apply</button>
       </div>
 
       <div style="display:flex; flex-direction:column; gap:5px;">${gridHtml}</div>
@@ -230,15 +230,51 @@ function updateTurningModeUI() {
   }
 }
 
-// Instant Continuous Voice Recognition for Turning Mode (Closed-Set Turns + "go")
+// Instant Multi-Syllable Voice Recognition for Turning Mode (say "apply" to execute queued moves)
 let tmRecognition = null;
 let tmListening = false;
 let tmWantListening = false;
 let tmAppliedCountByResult = {};
+let tmPendingTimers = {};
+
+function processResultWordSlice(resultIdx, rawWords, isFinal) {
+  const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
+  const alreadyDone = tmAppliedCountByResult[resultIdx] || 0;
+  if (rawWords.length <= alreadyDone) return;
+
+  // On interim frames, commit all completed words before the currently-forming last word,
+  // and commit the last word immediately once it has >= 2 letters (full CV syllable) or on final
+  const lastWord = rawWords[rawWords.length - 1];
+  const commitLimit = (isFinal || lastWord.length >= 2) ? rawWords.length : rawWords.length - 1;
+  if (commitLimit <= alreadyDone) return;
+
+  const newWords = rawWords.slice(alreadyDone, commitLimit).join(' ');
+  const actions = parseSpokenTurnSyllables(newWords);
+  tmAppliedCountByResult[resultIdx] = commitLimit;
+
+  const fb = document.getElementById('tm-feedback');
+  const mappedLabels = [];
+  for (const act of actions) {
+    if (act.move) {
+      handleTurnModeInput(act.move);
+      mappedLabels.push(moveToSyllable(act.move));
+    } else if (act.command === 'apply' && execMode === 'buffered') {
+      applyBufferedTurns();
+      mappedLabels.push('Apply');
+    }
+  }
+
+  const fullText = rawWords.join(' ');
+  if (fb && fullText) {
+    fb.style.color = 'var(--accent)';
+    fb.textContent = mappedLabels.length > 0
+      ? `Heard "${fullText}" → ${mappedLabels.join(' ')}`
+      : `Heard "${fullText}"`;
+  }
+}
 
 function toggleTurnModeVoice() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const SGL = window.SpeechGrammarList || window.webkitSpeechGrammarList;
   const fb = document.getElementById('tm-feedback');
   if (!SR) {
     if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = 'Voice input not supported in this browser.'; }
@@ -252,19 +288,12 @@ function toggleTurnModeVoice() {
     tmRecognition.interimResults = true;
     tmRecognition.maxAlternatives = 1;
 
-    if (SGL) {
-      const grammar = '#JSGF V1.0; grammar turns; public <turn> = ta | tu | ti | ra | ru | ri | ba | bu | bi | ga | gu | gi | ja | ju | ji | la | lu | li | go ;';
-      const list = new SGL();
-      list.addFromString(grammar, 1);
-      tmRecognition.grammars = list;
-    }
-
     tmRecognition.onstart = () => {
       tmListening = true;
       tmAppliedCountByResult = {};
       const btn = document.getElementById('tm-mic-btn');
       if (btn) { btn.classList.add('listening'); btn.textContent = 'Stop'; }
-      if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Listening (instant turns + "go")...'; }
+      if (fb) { fb.style.color = 'var(--muted)'; fb.textContent = 'Listening (say turns, or "apply" to run queue)...'; }
     };
 
     tmRecognition.onend = () => {
@@ -278,36 +307,25 @@ function toggleTurnModeVoice() {
 
     tmRecognition.onresult = (event) => {
       if (!isTurningMode()) return;
-      const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
 
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
         const transcript = res[0].transcript.trim();
         const rawWords = transcript.split(/\s+/).filter(Boolean);
-        const alreadyDone = tmAppliedCountByResult[i] || 0;
+        if (rawWords.length === 0) continue;
 
-        if (rawWords.length > alreadyDone) {
-          const newWords = rawWords.slice(alreadyDone).join(' ');
-          const actions = parseSpokenTurnSyllables(newWords);
-          tmAppliedCountByResult[i] = rawWords.length;
+        if (tmPendingTimers[i]) {
+          clearTimeout(tmPendingTimers[i]);
+          delete tmPendingTimers[i];
+        }
 
-          const mappedLabels = [];
-          for (const act of actions) {
-            if (act.move) {
-              handleTurnModeInput(act.move);
-              mappedLabels.push(moveToSyllable(act.move));
-            } else if (act.command === 'go' && execMode === 'buffered') {
-              applyBufferedTurns();
-              mappedLabels.push('Go');
-            }
-          }
-
-          if (fb && transcript) {
-            fb.style.color = 'var(--accent)';
-            fb.textContent = mappedLabels.length > 0
-              ? `Heard "${transcript}" → ${mappedLabels.join(' ')}`
-              : `Heard "${transcript}"`;
-          }
+        if (res.isFinal) {
+          processResultWordSlice(i, rawWords, true);
+        } else {
+          // Tiny 110ms settle window so "the" doesn't lock before "ba/ra/ga" finishes forming
+          tmPendingTimers[i] = setTimeout(() => {
+            processResultWordSlice(i, rawWords, false);
+          }, 110);
         }
       }
     };
