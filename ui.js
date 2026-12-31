@@ -259,6 +259,19 @@ function ensureDynamicUI() {
   }
 
   const group = document.getElementById('full-cube-mirror-group');
+    if (group && !document.getElementById('cube-style-group')) {
+    const styleGroup = document.createElement('div');
+    styleGroup.className = 'control-group hidden';
+    styleGroup.id = 'cube-style-group';
+    styleGroup.innerHTML = `
+      <label>Cube Style</label>
+      <select id="cube-style" onchange="saveSettings(); draw();">
+        <option value="stickers">Stickers (Black Borders)</option>
+        <option value="stickerless">Stickerless (Flush Tiles)</option>
+      </select>
+    `;
+    group.parentNode.insertBefore(styleGroup, group);
+  }
   const canvasEl = document.getElementById('cubeCanvas');
   if (!group || !mirrorSel || !canvasEl) return;
 
