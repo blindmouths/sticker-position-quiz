@@ -76,65 +76,101 @@ function parseMoveNotationString(rawText) {
   return moves;
 }
 
-// Parse spoken syllable phrases (e.g., "tah", "tuh", "tee", "too", "ree", "boo", "joo", "lah", "gee")
+// Parse spoken syllable phrases (supports isolated syllables, English homophones, and merged 2-syllable words)
 function parseSpokenTurnSyllables(transcript) {
   const words = transcript.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
   const parsed = [];
 
-  const consMap = [
-    { c: 'T', prefixes: ['t', 'th'] },
-    { c: 'R', prefixes: ['r', 'wr'] },
+  const exactDict = {
+    // T (White): Ta (ah/uh), Tu (oo), Ti (ee)
+    ta:'Ta', tah:'Ta', tuh:'Ta', tar:'Ta', top:'Ta', the:'Ta', tha:'Ta', duh:'Ta', da:'Ta',
+    tu:'Tu', too:'Tu', two:'Tu', to:'Tu', tomb:'Tu', tune:'Tu',
+    ti:'Ti', tee:'Ti', tea:'Ti', t:'Ti',
+
+    // R (Red): Ra (ah/uh), Ru (oo), Ri (ee)
+    ra:'Ra', rah:'Ra', ruh:'Ra', raw:'Ra', rock:'Ra', rot:'Ra', run:'Ra',
+    ru:'Ru', roo:'Ru', rue:'Ru', room:'Ru', rude:'Ru',
+    ri:'Ri', ree:'Ri', re:'Ri', read:'Ri', reed:'Ri',
+
+    // B (Blue): Ba (ah/uh), Bu (oo), Bi (ee)
+    ba:'Ba', bah:'Ba', buh:'Ba', bar:'Ba', bob:'Ba', but:'Ba',
+    bu:'Bu', boo:'Bu', boom:'Bu', boot:'Bu',
+    bi:'Bi', bee:'Bi', be:'Bi', b:'Bi', beat:'Bi',
+
+    // G (Green): Ga (ah/uh), Gu (oo), Gi (ee)
+    ga:'Ga', gah:'Ga', guh:'Ga', got:'Ga', god:'Ga', gum:'Ga', gun:'Ga',
+    gu:'Gu', goo:'Gu', goop:'Gu',
+    gi:'Gi', gee:'Gi', geek:'Gi', gear:'Gi', key:'Gi',
+
+    // J (Orange): Ja (ah/uh), Ju (oo), Ji (ee)
+    ja:'Ja', jah:'Ja', juh:'Ja', jar:'Ja', jaw:'Ja', job:'Ja', jug:'Ja',
+    ju:'Ju', joo:'Ju', jew:'Ju', june:'Ju', juice:'Ju', you:'Ju',
+    ji:'Ji', jee:'Ji', jeep:'Ji', g:'Ji',
+
+    // L (Yellow): La (ah/uh), Lu (oo), Li (ee)
+    la:'La', lah:'La', luh:'La', law:'La', lot:'La', love:'La',
+    lu:'Lu', loo:'Lu', lieu:'Lu', lou:'Lu', loop:'Lu',
+    li:'Li', lee:'Li', lea:'Li', lead:'Li', leave:'Li'
+  };
+
+  // Common merged 2-syllable words speech recognition produces when spoken quickly
+  const mergedDict = {
+    taboo: ['Ta', 'Bu'],
+    tarry: ['Ta', 'Ri'],
+    terry: ['Ta', 'Ri'],
+    tully: ['Ta', 'Li'],
+    ruby: ['Ru', 'Bi'],
+    rudy: ['Ru', 'Di'],
+    riley: ['Ri', 'Li'],
+    bally: ['Ba', 'Li'],
+    billy: ['Bi', 'Li'],
+    bully: ['Bu', 'Li'],
+    jolly: ['Ja', 'Li'],
+    julie: ['Ju', 'Li'],
+    gally: ['Ga', 'Li'],
+    gully: ['Ga', 'Li']
+  };
+
+  function pushSyllable(syl) {
+    const moves = parseMoveNotationString(syl);
+    if (moves.length > 0) parsed.push({ move: moves[0] });
+  }
+
+  const consPrefixes = [
+    { c: 'T', prefixes: ['th', 't', 'd'] },
+    { c: 'R', prefixes: ['wr', 'r'] },
     { c: 'B', prefixes: ['b'] },
-    { c: 'G', prefixes: ['g', 'gh'] },
-    { c: 'J', prefixes: ['j', 'ch', 'dz', 'g'] },
+    { c: 'G', prefixes: ['gh', 'g'] },
+    { c: 'J', prefixes: ['ch', 'j'] },
     { c: 'L', prefixes: ['l'] }
   ];
 
-  // Explicit whole-word phonetic matches for tricky speech-to-text outputs
-  const exactDict = {
-    ta:'Ta', tah:'Ta', tuh:'Ta', tar:'Ta', top:'Ta',
-    tu:'Tu', too:'Tu', two:'Tu', to:'Tu',
-    ti:'Ti', tee:'Ti', tea:'Ti',
-    ra:'Ra', rah:'Ra', ruh:'Ra', raw:'Ra',
-    ru:'Ru', roo:'Ru', rue:'Ru',
-    ri:'Ri', ree:'Ri', re:'Ri',
-    ba:'Ba', bah:'Ba', buh:'Ba', bar:'Ba',
-    bu:'Bu', boo:'Bu',
-    bi:'Bi', bee:'Bi', be:'Bi',
-    ga:'Ga', gah:'Ga', guh:'Ga',
-    gu:'Gu', goo:'Gu',
-    gi:'Gi', gee:'Gi',
-    ja:'Ja', jah:'Ja', juh:'Ja', jar:'Ja',
-    ju:'Ju', joo:'Ju', jew:'Ju',
-    ji:'Ji', jee:'Ji', gee:'Ji',
-    la:'La', lah:'La', luh:'La', law:'La',
-    lu:'Lu', loo:'Lu', lieu:'Lu',
-    li:'Li', lee:'Li', lea:'Li'
-  };
-
   for (const w of words) {
-    if (w === 'undo' || w === 'redo' || w === 'go') {
-      parsed.push({ command: w });
+    if (w === 'undo') { parsed.push({ command: 'undo' }); continue; }
+    if (w === 'redo') { parsed.push({ command: 'redo' }); continue; }
+    if (w === 'go')   { parsed.push({ command: 'go' });   continue; }
+
+    if (mergedDict[w]) {
+      for (const s of mergedDict[w]) pushSyllable(s);
       continue;
     }
+
     if (exactDict[w]) {
-      const syl = exactDict[w];
-      const moves = parseMoveNotationString(syl);
-      if (moves.length > 0) parsed.push({ move: moves[0] });
+      pushSyllable(exactDict[w]);
       continue;
     }
-    // Fallback phonetic prefix + vowel ending match
-    for (const item of consMap) {
+
+    // Fallback phonetic prefix + vowel sound
+    for (const item of consPrefixes) {
       const pref = item.prefixes.find(p => w.startsWith(p));
       if (!pref) continue;
       const tail = w.slice(pref.length);
       let vow = null;
-      if (/^(a|ah|uh|ar|aw)$/.test(tail)) vow = 'a';
-      else if (/^(u|oo|ue|ew|o)$/.test(tail)) vow = 'u';
+      if (/^(a|ah|uh|ar|aw|o)$/.test(tail)) vow = 'a';
+      else if (/^(u|oo|ue|ew|ou)$/.test(tail)) vow = 'u';
       else if (/^(i|ee|ea|e|y)$/.test(tail)) vow = 'i';
       if (vow) {
-        const moves = parseMoveNotationString(item.c + vow);
-        if (moves.length > 0) parsed.push({ move: moves[0] });
+        pushSyllable(item.c + vow);
         break;
       }
     }
