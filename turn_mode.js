@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Voice/Buffered Input, Cross & F2L Markers
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Closed-Set Voice, Cross & F2L Markers
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -40,7 +40,6 @@ function parseMoveNotationString(rawText) {
   const cleaned = rawText.trim();
   if (!cleaned) return [];
 
-  // Check if input contains WCA letters (U, D, F, B, R, L with optional ' or 2) vs syllable vowels (a, u, i)
   const hasSyllableVowels = /[TRBGJLtrbgjl][auiAUI]/.test(cleaned);
   const moves = [];
 
@@ -59,7 +58,6 @@ function parseMoveNotationString(rawText) {
     return moves;
   }
 
-  // Parse WCA tokens
   const wcaRegex = /([UDFBRRudfbrl])\s*(['’2]?)/g;
   let m;
   while ((m = wcaRegex.exec(cleaned)) !== null) {
@@ -76,104 +74,86 @@ function parseMoveNotationString(rawText) {
   return moves;
 }
 
-// Parse spoken syllable phrases (supports isolated syllables, English homophones, and merged 2-syllable words)
+// Closed-Set Phonetic Classifier: maps every spoken word to one of the 18 turns (Ta..Li) or commands (undo/redo/go)
 function parseSpokenTurnSyllables(transcript) {
   const words = transcript.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
   const parsed = [];
-
-  const exactDict = {
-    // T (White): Ta (ah/uh), Tu (oo), Ti (ee)
-    ta:'Ta', tah:'Ta', tuh:'Ta', tar:'Ta', top:'Ta', the:'Ta', tha:'Ta', duh:'Ta', da:'Ta',
-    tu:'Tu', too:'Tu', two:'Tu', to:'Tu', tomb:'Tu', tune:'Tu',
-    ti:'Ti', tee:'Ti', tea:'Ti', t:'Ti',
-
-    // R (Red): Ra (ah/uh), Ru (oo), Ri (ee)
-    ra:'Ra', rah:'Ra', ruh:'Ra', raw:'Ra', rock:'Ra', rot:'Ra', run:'Ra',
-    ru:'Ru', roo:'Ru', rue:'Ru', room:'Ru', rude:'Ru',
-    ri:'Ri', ree:'Ri', re:'Ri', read:'Ri', reed:'Ri',
-
-    // B (Blue): Ba (ah/uh), Bu (oo), Bi (ee)
-    ba:'Ba', bah:'Ba', buh:'Ba', bar:'Ba', bob:'Ba', but:'Ba',
-    bu:'Bu', boo:'Bu', boom:'Bu', boot:'Bu',
-    bi:'Bi', bee:'Bi', be:'Bi', b:'Bi', beat:'Bi',
-
-    // G (Green): Ga (ah/uh), Gu (oo), Gi (ee)
-    ga:'Ga', gah:'Ga', guh:'Ga', got:'Ga', god:'Ga', gum:'Ga', gun:'Ga',
-    gu:'Gu', goo:'Gu', goop:'Gu',
-    gi:'Gi', gee:'Gi', geek:'Gi', gear:'Gi', key:'Gi',
-
-    // J (Orange): Ja (ah/uh), Ju (oo), Ji (ee)
-    ja:'Ja', jah:'Ja', juh:'Ja', jar:'Ja', jaw:'Ja', job:'Ja', jug:'Ja',
-    ju:'Ju', joo:'Ju', jew:'Ju', june:'Ju', juice:'Ju', you:'Ju',
-    ji:'Ji', jee:'Ji', jeep:'Ji', g:'Ji',
-
-    // L (Yellow): La (ah/uh), Lu (oo), Li (ee)
-    la:'La', lah:'La', luh:'La', law:'La', lot:'La', love:'La',
-    lu:'Lu', loo:'Lu', lieu:'Lu', lou:'Lu', loop:'Lu',
-    li:'Li', lee:'Li', lea:'Li', lead:'Li', leave:'Li'
-  };
-
-  // Common merged 2-syllable words speech recognition produces when spoken quickly
-  const mergedDict = {
-    taboo: ['Ta', 'Bu'],
-    tarry: ['Ta', 'Ri'],
-    terry: ['Ta', 'Ri'],
-    tully: ['Ta', 'Li'],
-    ruby: ['Ru', 'Bi'],
-    rudy: ['Ru', 'Di'],
-    riley: ['Ri', 'Li'],
-    bally: ['Ba', 'Li'],
-    billy: ['Bi', 'Li'],
-    bully: ['Bu', 'Li'],
-    jolly: ['Ja', 'Li'],
-    julie: ['Ju', 'Li'],
-    gally: ['Ga', 'Li'],
-    gully: ['Ga', 'Li']
-  };
 
   function pushSyllable(syl) {
     const moves = parseMoveNotationString(syl);
     if (moves.length > 0) parsed.push({ move: moves[0] });
   }
 
-  const consPrefixes = [
-    { c: 'T', prefixes: ['th', 't', 'd'] },
-    { c: 'R', prefixes: ['wr', 'r'] },
-    { c: 'B', prefixes: ['b'] },
-    { c: 'G', prefixes: ['gh', 'g'] },
-    { c: 'J', prefixes: ['ch', 'j'] },
-    { c: 'L', prefixes: ['l'] }
-  ];
+  const mergedDict = {
+    taboo: ['Ta', 'Bu'], tarry: ['Ta', 'Ri'], terry: ['Ta', 'Ri'], tully: ['Ta', 'Li'],
+    ruby: ['Ru', 'Bi'], rudy: ['Ru', 'Di'], riley: ['Ri', 'Li'],
+    bally: ['Ba', 'Li'], billy: ['Bi', 'Li'], bully: ['Bu', 'Li'],
+    jolly: ['Ja', 'Li'], julie: ['Ju', 'Li'], gally: ['Ga', 'Li'], gully: ['Ga', 'Li']
+  };
+
+  const wordOverrides = {
+    the:'Ta', this:'Ti', that:'Ta', them:'Ta', then:'Ta', there:'Ta', they:'Ta',
+    to:'Tu', too:'Tu', two:'Tu', through:'Tu', threw:'Tu', true:'Tu',
+    tea:'Ti', tee:'Ti', t:'Ti',
+
+    are:'Ra', our:'Ra', raw:'Ra', rock:'Ra', rot:'Ra', run:'Ra', rough:'Ra',
+    rue:'Ru', room:'Ru', rude:'Ru', roof:'Ru', root:'Ru',
+    re:'Ri', read:'Ri', reed:'Ri', real:'Ri', reach:'Ri',
+
+    bar:'Ba', bah:'Ba', but:'Ba', bug:'Ba', bus:'Ba', box:'Ba', bob:'Ba',
+    boo:'Bu', boom:'Bu', boot:'Bu', book:'Bu', blue:'Bu',
+    be:'Bi', bee:'Bi', b:'Bi', beat:'Bi', bean:'Bi',
+
+    got:'Ga', god:'Ga', gum:'Ga', gun:'Ga', guy:'Ga', guard:'Ga',
+    goo:'Gu', good:'Gu', goop:'Gu',
+    gee:'Gi', geek:'Gi', gear:'Gi', give:'Gi', key:'Gi',
+
+    jeff:'Ja', just:'Ja', judge:'Ja', jug:'Ja', jump:'Ja', jar:'Ja', jaw:'Ja', job:'Ja',
+    gen:'Ja', gem:'Ja', general:'Ja',
+    jew:'Ju', joo:'Ju', june:'Ju', juice:'Ju', you:'Ju',
+    jeep:'Ji', jean:'Ji', g:'Ji',
+
+    la:'La', law:'La', lot:'La', love:'La', luck:'La', lunch:'La',
+    lou:'Lu', loo:'Lu', lieu:'Lu', loop:'Lu', look:'Lu', luke:'Lu',
+    lee:'Li', lea:'Li', lead:'Li', leave:'Li', lip:'Li'
+  };
 
   for (const w of words) {
-    if (w === 'undo') { parsed.push({ command: 'undo' }); continue; }
-    if (w === 'redo') { parsed.push({ command: 'redo' }); continue; }
-    if (w === 'go')   { parsed.push({ command: 'go' });   continue; }
+    if (w === 'undo' || w === 'undue') { parsed.push({ command: 'undo' }); continue; }
+    if (w === 'redo')                  { parsed.push({ command: 'redo' }); continue; }
+    if (w === 'go')                    { parsed.push({ command: 'go' });   continue; }
 
     if (mergedDict[w]) {
       for (const s of mergedDict[w]) pushSyllable(s);
       continue;
     }
 
-    if (exactDict[w]) {
-      pushSyllable(exactDict[w]);
+    if (wordOverrides[w]) {
+      pushSyllable(wordOverrides[w]);
       continue;
     }
 
-    // Fallback phonetic prefix + vowel sound
-    for (const item of consPrefixes) {
-      const pref = item.prefixes.find(p => w.startsWith(p));
-      if (!pref) continue;
-      const tail = w.slice(pref.length);
-      let vow = null;
-      if (/^(a|ah|uh|ar|aw|o)$/.test(tail)) vow = 'a';
-      else if (/^(u|oo|ue|ew|ou)$/.test(tail)) vow = 'u';
-      else if (/^(i|ee|ea|e|y)$/.test(tail)) vow = 'i';
-      if (vow) {
-        pushSyllable(item.c + vow);
-        break;
-      }
+    let cons = null;
+    let rest = w;
+    if (/^(th|t|d)/.test(w))        { cons = 'T'; rest = w.replace(/^(th|t|d)/, ''); }
+    else if (/^(wr|r)/.test(w))     { cons = 'R'; rest = w.replace(/^(wr|r)/, ''); }
+    else if (/^b/.test(w))          { cons = 'B'; rest = w.slice(1); }
+    else if (/^(gh|g|k|c)/.test(w)) { cons = 'G'; rest = w.replace(/^(gh|g|k|c)/, ''); }
+    else if (/^(ch|j)/.test(w))     { cons = 'J'; rest = w.replace(/^(ch|j)/, ''); }
+    else if (/^l/.test(w))          { cons = 'L'; rest = w.slice(1); }
+
+    if (!cons) continue;
+
+    let vow = 'a';
+    if (/^(oo|ou|ew|ue|ui)/.test(rest) || /^u[^nmgbptdk]/.test(rest) || rest === 'u') {
+      vow = 'u';
+    } else if (/^(ee|ea|ei|ie|y|i)/.test(rest)) {
+      vow = 'i';
+    } else {
+      vow = 'a';
     }
+
+    pushSyllable(cons + vow);
   }
   return parsed;
 }
@@ -306,7 +286,6 @@ function handleTurnModeInput(move) {
   const startType = document.getElementById('tm-start-mode')?.value || 'solved';
   const customInput = document.getElementById('tm-custom-setup-input');
 
-  // If user is typing a custom setup directly into the setup box, append there
   if (startType === 'custom' && document.activeElement === customInput) {
     customInput.value += moveToSyllable(move);
     return;
@@ -365,7 +344,6 @@ function undoTurnModeMove() {
   const lastMove = turnModeState.appliedMoves.pop();
   turnModeState.redoStack.push(lastMove);
 
-  // Recompute colors cleanly from startColors through remaining appliedMoves
   let prevColors = [...turnModeState.startColors];
   for (const m of turnModeState.appliedMoves) {
     prevColors = applyMoveToMapping(prevColors, m.faceIdx, m.turns);
@@ -408,7 +386,6 @@ function copyTurnModeText(mode) {
 }
 
 // Cross & F2L Solved Sticker Detection
-// Returns Set of slot indices that should display a solved badge
 function getSolvedCrossAndF2LSlots() {
   const result = new Set();
   if (!isTurningMode()) return result;
@@ -423,13 +400,11 @@ function getSolvedCrossAndF2LSlots() {
   const showF2L = document.getElementById('tm-mark-f2l')?.value !== 'off';
   if (!showCross && !showF2L) return result;
 
-  // Helper: check if an edge piece's 2 stickers match their solved face colors
   const coords = STICKERS.map(getSticker3DCoords);
   function isPieceSolvedAtSlot(slotIdx) {
     const s = STICKERS[slotIdx];
     if (currentColors[slotIdx] !== s.faceIdx) return false;
     const p = coords[slotIdx].pos;
-    // Find all sibling stickers on the exact same physical cubie
     for (let j = 0; j < 54; j++) {
       if (j === slotIdx || STICKERS[j].type !== s.type) continue;
       const pj = coords[j].pos;
@@ -440,17 +415,12 @@ function getSolvedCrossAndF2LSlots() {
     return true;
   }
 
-  // 1. Identify the 4 cross edge slots on crossFaceIdx
-  const crossEdgeSlots = [];
   const solvedCrossFaceNeighbors = new Set();
   for (let idx = 0; idx < 54; idx++) {
     const s = STICKERS[idx];
     if (s.type === 'edge' && s.faceIdx === crossFaceIdx) {
-      const solved = isPieceSolvedAtSlot(idx);
-      crossEdgeSlots.push({ idx, solved });
-      if (solved) {
+      if (isPieceSolvedAtSlot(idx)) {
         if (showCross) result.add(idx);
-        // Find the adjacent side face of this solved cross edge
         const p = coords[idx].pos;
         for (let j = 0; j < 54; j++) {
           if (j !== idx && STICKERS[j].type === 'edge') {
@@ -466,9 +436,8 @@ function getSolvedCrossAndF2LSlots() {
 
   if (!showF2L) return result;
 
-  const oppFaceIdx = crossFaceIdx ^ 1; // Opposite face (U-layer)
+  const oppFaceIdx = crossFaceIdx ^ 1;
 
-  // 2. Check F2L Corners (corners touching crossFaceIdx whose two adjacent cross edges are both solved)
   for (let idx = 0; idx < 54; idx++) {
     const s = STICKERS[idx];
     if (s.type !== 'corner' || s.faceIdx !== crossFaceIdx) continue;
@@ -487,7 +456,6 @@ function getSolvedCrossAndF2LSlots() {
     }
   }
 
-  // 3. Check F2L Middle-Layer Edges (edges touching neither crossFaceIdx nor oppFaceIdx)
   for (let idx = 0; idx < 54; idx++) {
     const s = STICKERS[idx];
     if (s.type !== 'edge' || s.faceIdx === crossFaceIdx || s.faceIdx === oppFaceIdx) continue;
