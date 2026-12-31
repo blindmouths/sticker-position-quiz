@@ -18,7 +18,7 @@ const SETTING_IDS = [
   'scramble-target', 'orientation-mode', 'random-orient-order', 'top-prime',
   'front-prime', 'fixed-view-angle', 'piece-filter', 'session-mode',
   'deck-basis', 'show-counter', 'input-mode', 'voice-continuous',
-  'trace-len-min', 'trace-len-max', 'trace-cue-highlight', 'trace-cue-text', 'trace-review-flow'
+  'trace-len-min', 'trace-len-max', 'trace-cue-highlight', 'trace-cue-text', 'trace-review-flow', 'trace-turn-anim'
 ];
 
 function stickerMatchesRules(num, rules) {
@@ -118,6 +118,13 @@ function ensureDynamicUI() {
           <select id="trace-review-flow" onchange="saveSettings()">
             <option value="end_first">Jump to End (Optional Step-Through)</option>
             <option value="step_first">Always Step Through Turns</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <label>Turn Animation</label>
+          <select id="trace-turn-anim" onchange="saveSettings()">
+            <option value="on">Animated Turns</option>
+            <option value="off">Instant Snap</option>
           </select>
         </div>
       </div>
