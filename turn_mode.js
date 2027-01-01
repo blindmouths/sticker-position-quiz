@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Whisper Tiny + Coverage-Guided Sequence Drills, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, CTC Dataset Recorder & ZIP Exporter, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -87,362 +87,225 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
-// Personal Whisper Calibration Store (Phrase Mappings + Word Map + Coverage)
+// 100 Coverage-Balanced CTC Training Prompts (Deterministic Seeded Schedule)
 // ============================================================================
-const WHISPER_PROFILE_KEY = 'rubiks_whisper_personal_profile_v1';
-let whisperProfile = {
-  phraseMap: {},         // normalized transcript -> ['Ji', 'Ga', 'Ja']
-  wordMap: {},           // normalized single word -> 'Ga'
-  singleEmbeddings: {},  // 'Ta' -> [ [384 floats], ... ]
-  syllableDrillCounts: {} // 'Ta' -> count of sequence drill recordings
-};
+function buildBalancedCtcPrompts() {
+  const prompts = [];
+  // 1-19: Single-syllable anchors (1 of each syllable + Go)
+  for (const lbl of ALL_VOICE_LABELS) {
+    prompts.push([lbl]);
+  }
 
-function normalizeWhisperKey(str) {
-  return (str || '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
-}
+  // Deterministic PRNG so prompt indices stay consistent across page reloads
+  let seed = 20270101;
+  function rand() {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
 
-function loadWhisperPersonalProfile() {
-  try {
-    const raw = localStorage.getItem(WHISPER_PROFILE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      whisperProfile = {
-        phraseMap: parsed.phraseMap || {},
-        wordMap: parsed.wordMap || {},
-        singleEmbeddings: parsed.singleEmbeddings || {},
-        syllableDrillCounts: parsed.syllableDrillCounts || {}
-      };
+  const counts = {};
+  for (const s of TURN_SYLLABLES_ONLY) counts[s] = 1;
+  counts['Go'] = 1;
+
+  // 20-100: 81 multi-syllable sequences (lengths 2, 3, 4, 5) balanced across all 18 syllables + occasional trailing Go
+  const lengths = [2, 3, 3, 4, 4, 5];
+  for (let i = 0; i < 81; i++) {
+    const len = lengths[i % lengths.length];
+    const pool = [...TURN_SYLLABLES_ONLY]
+      .map(s => ({ s, c: counts[s] || 0, r: rand() }))
+      .sort((a, b) => (a.c - b.c) || (a.r - b.r));
+
+    const seq = [];
+    let prevCons = '';
+    for (let slot = 0; slot < len; slot++) {
+      let idx = pool.findIndex(x => x.s[0] !== prevCons);
+      if (idx === -1) idx = 0;
+      const picked = pool.splice(idx, 1)[0];
+      seq.push(picked.s);
+      counts[picked.s] = (counts[picked.s] || 0) + 1;
+      prevCons = picked.s[0];
     }
-  } catch (e) {
-    whisperProfile = { phraseMap: {}, wordMap: {}, singleEmbeddings: {}, syllableDrillCounts: {} };
-  }
-}
-
-function saveWhisperPersonalProfile() {
-  try {
-    localStorage.setItem(WHISPER_PROFILE_KEY, JSON.stringify(whisperProfile));
-  } catch (e) {}
-}
-
-function resetWhisperPersonalProfile() {
-  whisperProfile = { phraseMap: {}, wordMap: {}, singleEmbeddings: {}, syllableDrillCounts: {} };
-  saveWhisperPersonalProfile();
-}
-
-function recordSequenceDrillCompletion(targetSyllables, rawTranscript) {
-  if (!Array.isArray(targetSyllables) || targetSyllables.length === 0) return;
-  for (const syl of targetSyllables) {
-    whisperProfile.syllableDrillCounts[syl] = (whisperProfile.syllableDrillCounts[syl] || 0) + 1;
-  }
-  if (rawTranscript) {
-    teachWhisperPhraseMapping(rawTranscript, targetSyllables);
-  } else {
-    saveWhisperPersonalProfile();
-  }
-}
-
-function teachWhisperPhraseMapping(rawTranscript, targetSyllables) {
-  const norm = normalizeWhisperKey(rawTranscript);
-  if (!norm || !Array.isArray(targetSyllables) || targetSyllables.length === 0) return;
-
-  whisperProfile.phraseMap[norm] = [...targetSyllables];
-
-  const words = norm.split(' ').filter(Boolean);
-  if (words.length === targetSyllables.length) {
-    for (let i = 0; i < words.length; i++) {
-      whisperProfile.wordMap[words[i]] = targetSyllables[i];
+    // Include 'Go' at the end of every 12th sequence so CTC learns 'Go' in continuous speech too
+    if (i % 12 === 5) {
+      seq.push('Go');
+      counts['Go'] = (counts['Go'] || 0) + 1;
     }
+    prompts.push(seq);
   }
-  saveWhisperPersonalProfile();
+  return prompts;
 }
 
-function forgetWhisperSequenceMapping(targetSyllables, timesRecorded = 1) {
-  if (!Array.isArray(targetSyllables) || targetSyllables.length === 0) return;
-  const targetStr = targetSyllables.join(',');
-  for (const [phrase, mapped] of Object.entries(whisperProfile.phraseMap || {})) {
-    if (Array.isArray(mapped) && mapped.join(',') === targetStr) {
-      delete whisperProfile.phraseMap[phrase];
-      const words = phrase.split(' ').filter(Boolean);
-      if (words.length === targetSyllables.length) {
-        for (let i = 0; i < words.length; i++) {
-          if (whisperProfile.wordMap[words[i]] === targetSyllables[i]) {
-            delete whisperProfile.wordMap[words[i]];
-          }
-        }
+const CTC_DRILL_PROMPTS = buildBalancedCtcPrompts();
+
+// ============================================================================
+// Pure-JS 16kHz WAV Encoder & Zero-Dependency ZIP Archive Builder
+// ============================================================================
+function encodeFloat32ToWavBytes(samples16k, sampleRate = 16000) {
+  const numSamples = samples16k.length;
+  const dataBytes = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  function writeStr(offset, str) {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  }
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const s = Math.max(-1, Math.min(1, samples16k[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    offset += 2;
+  }
+  return new Uint8Array(buffer);
+}
+
+const CRC32_TABLE = (() => {
+  const tbl = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    tbl[i] = c >>> 0;
+  }
+  return tbl;
+})();
+
+function crc32Bytes(uint8Arr) {
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < uint8Arr.length; i++) {
+    crc = CRC32_TABLE[(crc ^ uint8Arr[i]) & 0xFF] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+function buildUncompressedZipBlob(files) {
+  const encoder = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const file of files) {
+    const nameBytes = encoder.encode(file.name);
+    const data = file.bytes;
+    const crc = crc32Bytes(data);
+    const size = data.length;
+
+    const localHeader = new ArrayBuffer(30 + nameBytes.length);
+    const lv = new DataView(localHeader);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0, true);
+    lv.setUint16(8, 0, true); // store (no compression, WAV is already dense)
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, size, true);
+    lv.setUint32(22, size, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    new Uint8Array(localHeader, 30).set(nameBytes);
+
+    localParts.push(new Uint8Array(localHeader), data);
+
+    const centralHeader = new ArrayBuffer(46 + nameBytes.length);
+    const cv = new DataView(centralHeader);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    new Uint8Array(centralHeader, 46).set(nameBytes);
+
+    centralParts.push(new Uint8Array(centralHeader));
+    offset += 30 + nameBytes.length + size;
+  }
+
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new ArrayBuffer(22);
+  const ev = new DataView(eocd);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  return new Blob([...localParts, ...centralParts, new Uint8Array(eocd)], { type: 'application/zip' });
+}
+
+// IndexedDB Persistence for Recorded CTC WAV Clips (survives page refreshes)
+const CTC_DB_NAME = 'rubiks_ctc_dataset_db_v1';
+const CTC_STORE_NAME = 'clips';
+
+function openCtcDatasetDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(CTC_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(CTC_STORE_NAME)) {
+        db.createObjectStore(CTC_STORE_NAME, { keyPath: 'promptIdx' });
       }
-    }
-  }
-  for (const syl of targetSyllables) {
-    const prev = whisperProfile.syllableDrillCounts[syl] || 0;
-    const next = Math.max(0, prev - timesRecorded);
-    if (next === 0) delete whisperProfile.syllableDrillCounts[syl];
-    else whisperProfile.syllableDrillCounts[syl] = next;
-  }
-  saveWhisperPersonalProfile();
-}
-
-function matchWhisperSingleEmbedding(embedding) {
-  if (!embedding || !Array.isArray(embedding)) return null;
-  let bestLabel = null;
-  let bestScore = -Infinity;
-
-  for (const [lbl, list] of Object.entries(whisperProfile.singleEmbeddings)) {
-    if (!Array.isArray(list) || list.length === 0) continue;
-    let sumSim = 0;
-    let maxSim = -Infinity;
-    for (const ref of list) {
-      if (!Array.isArray(ref) || ref.length !== embedding.length) continue;
-      let dot = 0;
-      for (let i = 0; i < embedding.length; i++) dot += embedding[i] * ref[i];
-      sumSim += dot;
-      if (dot > maxSim) maxSim = dot;
-    }
-    const avgSim = sumSim / list.length;
-    const score = 0.65 * maxSim + 0.35 * avgSim;
-    if (score > bestScore) {
-      bestScore = score;
-      bestLabel = lbl;
-    }
-  }
-  return bestScore > 0.72 ? { label: bestLabel, score: bestScore } : null;
-}
-
-// ============================================================================
-// Phonetic CV Syllable Parser + Personal Calibration Resolver
-// ============================================================================
-function parseWhisperSyllableOutput(transcript) {
-  if (!transcript) return [];
-  const noTags = transcript.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ');
-  const words = noTags.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
-  const parsed = [];
-
-  function pushSyllable(syl) {
-    if (syl === 'Go') {
-      parsed.push({ command: 'go', label: 'Go' });
-      return;
-    }
-    const moves = parseMoveNotationString(syl);
-    if (moves.length > 0) parsed.push({ move: moves[0], label: syl });
-  }
-
-  function mapConsonant(onset) {
-    if (/^(th|t|d)/.test(onset)) return 'T';
-    if (/^(wr|r)/.test(onset)) return 'R';
-    if (/^b/.test(onset)) return 'B';
-    if (/^(gh|g|k|c)/.test(onset)) return 'G';
-    if (/^(ch|j)/.test(onset)) return 'J';
-    if (/^l/.test(onset)) return 'L';
-    return null;
-  }
-
-  function mapVowel(vStr, isFinalSyllable) {
-    if (/^(oo|ou|ew|ue|ui)/.test(vStr)) return 'u';
-    if (vStr === 'o' && isFinalSyllable) return 'u';
-    if (/^(ee|ea|ei|ie|y|i)/.test(vStr)) return 'i';
-    if (vStr === 'e' && !isFinalSyllable) return 'i';
-    return 'a';
-  }
-
-  const defaultOverrides = {
-    the: ['Ta'], a: ['Ta'], uh: ['Ta'], ah: ['Ta'], ta: ['Ta'], tah: ['Ta'], tuh: ['Ta'],
-    to: ['Tu'], too: ['Tu'], two: ['Tu'], tu: ['Tu'],
-    tea: ['Ti'], tee: ['Ti'], t: ['Ti'], ti: ['Ti'],
-    are: ['Ra'], our: ['Ra'], raw: ['Ra'], ra: ['Ra'], rah: ['Ra'], ruh: ['Ra'],
-    rue: ['Ru'], ru: ['Ru'], roo: ['Ru'],
-    re: ['Ri'], ri: ['Ri'], ree: ['Ri'],
-    bar: ['Ba'], bah: ['Ba'], ba: ['Ba'], buh: ['Ba'],
-    boo: ['Bu'], bu: ['Bu'],
-    be: ['Bi'], bee: ['Bi'], b: ['Bi'], bi: ['Bi'],
-    got: ['Ga'], ga: ['Ga'], gah: ['Ga'], guh: ['Ga'], good: ['Ga'],
-    goo: ['Gu'], gu: ['Gu'],
-    ghee: ['Gi'], gi: ['Gi'], gui: ['Gi'], gear: ['Gi'], key: ['Gi'], ki: ['Gi'],
-    ja: ['Ja'], jah: ['Ja'], juh: ['Ja'], job: ['Ja'], jar: ['Ja'], jaw: ['Ja'],
-    jew: ['Ju'], ju: ['Ju'], joo: ['Ju'], you: ['Ju'],
-    jee: ['Ji'], ji: ['Ji'], g: ['Ji'], gee: ['Ji'],
-    la: ['La'], lah: ['La'], luh: ['La'], law: ['La'],
-    lou: ['Lu'], lu: ['Lu'], loo: ['Lu'],
-    lee: ['Li'], li: ['Li'], lea: ['Li'],
-    go: ['Go']
-  };
-
-  for (const w of words) {
-    if (whisperProfile.wordMap && whisperProfile.wordMap[w]) {
-      pushSyllable(whisperProfile.wordMap[w]);
-      continue;
-    }
-
-    if (w === 'go' || w === 'apply' || w === 'execute') {
-      parsed.push({ command: 'go', label: 'Go' });
-      continue;
-    }
-
-    if (defaultOverrides[w]) {
-      for (const syl of defaultOverrides[w]) pushSyllable(syl);
-      continue;
-    }
-
-    const chunkRegex = /(th|wr|gh|ch|[trbgjldkc])([aeiouy]+)/g;
-    const chunks = [];
-    let match;
-    while ((match = chunkRegex.exec(w)) !== null) {
-      chunks.push({ onset: match[1], vowels: match[2] });
-    }
-
-    if (chunks.length > 0) {
-      for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-        const ch = chunks[cIdx];
-        let cons = mapConsonant(ch.onset);
-        if (ch.onset === 'g' && /^[eiy]/.test(ch.vowels) && !/^ge[ea]/.test(w)) {
-          cons = 'J';
-        }
-        if (!cons) continue;
-        if (cIdx > 0 && cIdx === chunks.length - 1 && ch.vowels === 'e' && w.endsWith('e') && chunks[cIdx - 1].vowels !== 'e') {
-          continue;
-        }
-        const isLast = cIdx === chunks.length - 1;
-        const vow = mapVowel(ch.vowels, isLast);
-        pushSyllable(cons + vow);
-      }
-    }
-  }
-  return parsed;
-}
-
-function resolveUtteranceWithPersonalWhisper(rawTranscript, embedding) {
-  const norm = normalizeWhisperKey(rawTranscript);
-
-  if (norm && whisperProfile.phraseMap && whisperProfile.phraseMap[norm]) {
-    const syls = whisperProfile.phraseMap[norm];
-    const actions = [];
-    for (const s of syls) {
-      if (s === 'Go') actions.push({ command: 'go', label: 'Go' });
-      else {
-        const m = parseMoveNotationString(s);
-        if (m.length > 0) actions.push({ move: m[0], label: s });
-      }
-    }
-    if (actions.length > 0) return actions;
-  }
-
-  const words = norm ? norm.split(' ').filter(Boolean) : [];
-  if (words.length <= 1 && embedding) {
-    const embMatch = matchWhisperSingleEmbedding(embedding);
-    if (embMatch) {
-      if (embMatch.label === 'Go') return [{ command: 'go', label: 'Go' }];
-      const m = parseMoveNotationString(embMatch.label);
-      if (m.length > 0) return [{ move: m[0], label: embMatch.label }];
-    }
-  }
-
-  return parseWhisperSyllableOutput(rawTranscript);
-}
-
-// ============================================================================
-// Unconstrained Whisper Tiny Loader + 384-D Encoder Embedding Extractor
-// ============================================================================
-const TRANSFORMERS_ESM_URL = [
-  'https:', '//', 'cdn.', 'jsdelivr', '.net', '/npm/@huggingface/transformers@3.4.0/dist/transformers.min.js'
-].join('');
-
-const WHISPER_MODEL_ID = 'Xenova/whisper-tiny.en';
-
-let whisperPipeline = null;
-let whisperLoadPromise = null;
-
-async function ensureWhisperTinyReady() {
-  if (whisperPipeline) return whisperPipeline;
-  if (whisperLoadPromise) return whisperLoadPromise;
-
-  whisperLoadPromise = (async () => {
-    const fb = document.getElementById('tm-feedback');
-    if (fb) {
-      fb.style.color = 'var(--muted)';
-      fb.textContent = 'Loading Whisper Tiny (~40MB, cached after first download)...';
-    }
-
-    const transformers = await import(TRANSFORMERS_ESM_URL);
-    if (transformers.env) {
-      transformers.env.allowLocalModels = false;
-      transformers.env.useBrowserCache = true;
-    }
-
-    whisperPipeline = await transformers.pipeline(
-      'automatic-speech-recognition',
-      WHISPER_MODEL_ID,
-      {
-        dtype: 'q8',
-        device: 'wasm',
-        progress_callback: (info) => {
-          if (!fb || !info) return;
-          if (info.status === 'progress' && typeof info.progress === 'number') {
-            fb.style.color = 'var(--muted)';
-            fb.textContent = `Downloading Whisper Tiny: ${Math.round(info.progress)}%...`;
-          }
-        }
-      }
-    );
-
-    if (fb) {
-      fb.style.color = 'var(--good)';
-      fb.textContent = 'Whisper Tiny ready! Tap Mic or Train to calibrate.';
-    }
-    return whisperPipeline;
-  })();
-
-  try {
-    const res = await whisperLoadPromise;
-    whisperLoadPromise = null;
-    return res;
-  } catch (err) {
-    whisperLoadPromise = null;
-    const fb = document.getElementById('tm-feedback');
-    if (fb) {
-      fb.style.color = 'var(--bad)';
-      fb.textContent = 'Whisper load failed: ' + (err.message || err);
-    }
-    throw err;
-  }
-}
-
-async function transcribeAndEmbedWithWhisper(audio16k) {
-  const pipe = await ensureWhisperTinyReady();
-  const out = await pipe(audio16k, {
-    chunk_length_s: 10,
-    stride_length_s: 2,
-    return_timestamps: false
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
   });
-  const text = (out && out.text) ? out.text.trim() : '';
+}
 
-  let embedding = null;
-  try {
-    if (pipe.processor && pipe.model && typeof pipe.model.encode === 'function') {
-      const inputs = await pipe.processor(audio16k);
-      const encOut = await pipe.model.encode(inputs.input_features);
-      const hidden = encOut.last_hidden_state || encOut;
-      if (hidden && hidden.data && hidden.dims && hidden.dims.length === 3) {
-        const frames = hidden.dims[1];
-        const dim = hidden.dims[2];
-        const activeFrames = Math.min(frames, Math.max(8, Math.ceil((audio16k.length / 16000) * 50) + 4));
-        const pooled = new Array(dim).fill(0);
-        for (let t = 0; t < activeFrames; t++) {
-          const base = t * dim;
-          for (let d = 0; d < dim; d++) pooled[d] += hidden.data[base + d];
-        }
-        let normSq = 0;
-        for (let d = 0; d < dim; d++) {
-          pooled[d] /= activeFrames;
-          normSq += pooled[d] * pooled[d];
-        }
-        const norm = Math.sqrt(normSq) || 1;
-        for (let d = 0; d < dim; d++) pooled[d] /= norm;
-        embedding = pooled;
-      }
-    }
-  } catch (e) {
-    embedding = null;
-  }
+async function saveCtcClipToDB(record) {
+  const db = await openCtcDatasetDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(CTC_STORE_NAME, 'readwrite');
+    tx.objectStore(CTC_STORE_NAME).put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
 
-  return { text, embedding };
+async function getAllCtcClipsFromDB() {
+  const db = await openCtcDatasetDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(CTC_STORE_NAME, 'readonly');
+    const req = tx.objectStore(CTC_STORE_NAME).getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function clearAllCtcClipsFromDB() {
+  const db = await openCtcDatasetDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(CTC_STORE_NAME, 'readwrite');
+    tx.objectStore(CTC_STORE_NAME).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 // ============================================================================
