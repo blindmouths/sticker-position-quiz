@@ -123,11 +123,41 @@ function getPoolForPieceAndRules(pieceFilter, useFactors, rules) {
   return { items: both, corners, edges, distinctCorners, distinctEdges, valid: both.length > 0, countText: `${both.length} sticker${both.length === 1 ? '' : 's'}` };
 }
 
+function syncMirrorModeOptions() {
+  const mirrorSel = document.getElementById('mirror-mode');
+  if (!mirrorSel) return;
+  const isMb = isMirrorBlockStyle();
+  const prevVal = mirrorSel.value;
+
+  const mirrorOpt = [...mirrorSel.options].find(o => o.value === 'mirrors');
+  let colorMirrorOpt = [...mirrorSel.options].find(o => o.value === 'mirrors_colors');
+
+  if (isMb) {
+    if (mirrorOpt) mirrorOpt.textContent = 'Mirrors (3D Block Reflection)';
+    if (!colorMirrorOpt) {
+      colorMirrorOpt = document.createElement('option');
+      colorMirrorOpt.value = 'mirrors_colors';
+      colorMirrorOpt.textContent = 'Mirrors (Prime Colors)';
+      mirrorSel.appendChild(colorMirrorOpt);
+    }
+    colorMirrorOpt.hidden = false;
+    colorMirrorOpt.disabled = false;
+  } else {
+    if (mirrorOpt) mirrorOpt.textContent = 'Mirrors';
+    if (colorMirrorOpt) {
+      colorMirrorOpt.hidden = true;
+      colorMirrorOpt.disabled = true;
+      if (prevVal === 'mirrors_colors') {
+        mirrorSel.value = 'mirrors';
+      }
+    }
+  }
+}
+
 function ensureDynamicUI() {
   const mirrorSel = document.getElementById('mirror-mode');
   if (mirrorSel) {
-    const mirrorOpt = [...mirrorSel.options].find(o => o.value === 'mirrors');
-    if (mirrorOpt) mirrorOpt.textContent = 'Mirrors';
+    syncMirrorModeOptions();
   }
 
   const displaySel = document.getElementById('display-mode');
@@ -472,6 +502,7 @@ function updateMirrorBlockControlsVisibility() {
   const box = document.getElementById('mb-sliders-box');
   if (finishGrp) finishGrp.classList.toggle('hidden', !showMb);
   if (!showMb && box) box.classList.add('hidden');
+  syncMirrorModeOptions();
 }
 
 function toggleMirrorBlockSliders() {
