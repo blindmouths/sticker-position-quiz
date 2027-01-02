@@ -190,56 +190,56 @@ function ensureDynamicUI() {
     const tGroup = document.createElement('div');
     tGroup.className = 'control-group hidden';
     tGroup.id = 'trace-settings-group';
-    tGroup.style.gridColumn = '1 / -1';
+    tGroup.style.cssText = 'grid-column: 1 / -1; min-width: 0; max-width: 100%;';
     tGroup.innerHTML = `
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; background:#121215; padding:8px; border-radius:8px; border:1px solid var(--border);">
-        <div class="control-group">
-          <label>Sequence Length (Min–Max)</label>
-          <div style="display:flex; align-items:center; gap:6px;">
-            <input type="number" id="trace-len-min" min="1" max="99" value="2" style="width:100%; background:#18181b; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px;" onchange="onTraceLengthChange()" />
-            <span style="color:var(--muted);">to</span>
-            <input type="number" id="trace-len-max" min="1" max="99" value="4" style="width:100%; background:#18181b; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px;" onchange="onTraceLengthChange()" />
+      <div class="trace-subgrid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; background:#121215; padding:8px; border-radius:8px; border:1px solid var(--border); min-width:0; max-width:100%; box-sizing:border-box;">
+        <div class="control-group" style="min-width:0;">
+          <label>Sequence Length</label>
+          <div style="display:flex; align-items:center; gap:5px; min-width:0;">
+            <input type="number" id="trace-len-min" min="1" max="99" value="2" style="flex:1; min-width:0; width:0; background:#18181b; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 6px;" onchange="onTraceLengthChange()" />
+            <span style="color:var(--muted); flex-shrink:0;">to</span>
+            <input type="number" id="trace-len-max" min="1" max="99" value="4" style="flex:1; min-width:0; width:0; background:#18181b; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 6px;" onchange="onTraceLengthChange()" />
           </div>
         </div>
-        <div class="control-group">
+        <div class="control-group" style="min-width:0;">
           <label>Sequence Spacing</label>
-          <select id="trace-chunk-size" onchange="onTraceChunkSizeChange()">
+          <select id="trace-chunk-size" style="width:100%; min-width:0;" onchange="onTraceChunkSizeChange()">
             ${chunkOpts}
           </select>
         </div>
-        <div class="control-group">
+        <div class="control-group" style="min-width:0;">
           <label>Turn Selection</label>
-          <select id="trace-active-only" onchange="onSettingsChange()">
+          <select id="trace-active-only" style="width:100%; min-width:0;" onchange="onSettingsChange()">
             <option value="any">Any Valid Turn</option>
             <option value="active_only">Always Moves Active Sticker</option>
           </select>
         </div>
-        <div class="control-group">
+        <div class="control-group" style="min-width:0;">
           <label>Position Highlight</label>
-          <select id="trace-cue-highlight" onchange="onTraceCueChange()">
+          <select id="trace-cue-highlight" style="width:100%; min-width:0;" onchange="onTraceCueChange()">
             <option value="on">Highlighted on Cube</option>
             <option value="off">No Highlight</option>
           </select>
         </div>
-        <div class="control-group">
+        <div class="control-group" style="min-width:0;">
           <label>Written Position Cue</label>
-          <select id="trace-cue-text" onchange="onTraceCueChange()">
+          <select id="trace-cue-text" style="width:100%; min-width:0;" onchange="onTraceCueChange()">
             <option value="none">None (Highlight Only)</option>
             <option value="number">Number Only</option>
             <option value="word">Mnemonic Only</option>
             <option value="both">Number + Mnemonic</option>
           </select>
         </div>
-        <div class="control-group">
+        <div class="control-group" style="min-width:0;">
           <label>Post-Answer Review</label>
-          <select id="trace-review-flow" onchange="saveSettings()">
-            <option value="end_first">Jump to End (Optional Step-Through)</option>
+          <select id="trace-review-flow" style="width:100%; min-width:0;" onchange="saveSettings()">
+            <option value="end_first">Jump to End (Optional Step)</option>
             <option value="step_first">Always Step Through Turns</option>
           </select>
         </div>
-        <div class="control-group">
+        <div class="control-group" style="min-width:0;">
           <label>Turn Animation</label>
-          <select id="trace-turn-anim" onchange="saveSettings()">
+          <select id="trace-turn-anim" style="width:100%; min-width:0;" onchange="saveSettings()">
             <option value="on">Animated Turns</option>
             <option value="off">Instant Snap</option>
           </select>
@@ -352,6 +352,7 @@ function ensureDynamicUI() {
   if (scrambleGroup && !document.getElementById('pair-order-group')) {
     const style = document.createElement('style');
     style.textContent = `
+      html, body { max-width: 100%; overflow-x: hidden; }
       button, .btn, .seg-btn, select, input { touch-action: manipulation; }
       .seg-row { display: flex; gap: 3px; background: #18181b; padding: 3px; border-radius: 6px; border: 1px solid var(--border); min-width: 0; }
       .seg-btn { flex: 1; background: transparent; color: var(--muted); border: none; border-radius: 4px; padding: 5px 5px; font-size: 0.76rem; font-weight: 600; cursor: pointer; transition: all 0.12s; white-space: nowrap; }
