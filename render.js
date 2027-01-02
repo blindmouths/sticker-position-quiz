@@ -167,10 +167,10 @@ function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeTex
 
   const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
   const cy = q2D.reduce((sum, p) => sum + p.y, 0) / 4;
-  const r = badgeText ? (isMirror ? 8.5 : 10) : (isMirror ? 6.5 : 7.5);
+  const r = badgeText ? (isMirror ? 8.5 : 10.5) : (isMirror ? 6.5 : 7.5);
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(24, 24, 27, 0.9)';
+  ctx.fillStyle = 'rgba(24, 24, 27, 0.92)';
   ctx.fill();
   ctx.lineWidth = 1.8;
   ctx.strokeStyle = color;
@@ -178,7 +178,7 @@ function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeTex
 
   if (badgeText) {
     ctx.fillStyle = color;
-    ctx.font = `bold ${isMirror ? 10 : 12}px system-ui, sans-serif`;
+    ctx.font = `bold ${isMirror ? 9.5 : 11.5}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(badgeText, cx, cy + 0.5);
@@ -186,6 +186,34 @@ function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeTex
 }
 
 let cachedSolvedMarkerSet = null;
+
+// Distinct high-contrast colors per sequence order (#1, #2, #3, ...) so same-type stickers stand apart clearly
+const TRACE_ORDER_PALETTE = [
+  '#ffffff', // #1 Crisp White
+  '#38bdf8', // #2 Sky Cyan
+  '#fbbf24', // #3 Warm Gold
+  '#f472b6', // #4 Bright Pink
+  '#a78bfa', // #5 Soft Violet
+  '#fb923c', // #6 Vivid Orange
+  '#2dd4bf', // #7 Teal Mint
+  '#f87171', // #8 Coral Red
+  '#60a5fa', // #9 Cobalt Blue
+  '#facc15', // #10 Lemon Yellow
+  '#e879f9', // #11 Magenta
+  '#94a3b8'  // #12 Silver Slate
+];
+
+function getTraceSlotVisual(itemIdx, isReview) {
+  const meta = traceState.stickerMeta && traceState.stickerMeta[itemIdx];
+  if (!meta) {
+    return { badge: '', color: isReview ? '#38bdf8' : '#ffffff' };
+  }
+  const badge = meta.typeTotal > 1 ? String(meta.typeOrder) : '';
+  const color = meta.typeTotal > 1
+    ? TRACE_ORDER_PALETTE[(meta.typeOrder - 1) % TRACE_ORDER_PALETTE.length]
+    : (isReview ? '#38bdf8' : '#ffffff');
+  return { badge, color };
+}
 
 function getStickerHighlightInfo(slotIdx) {
   if (typeof isTurningMode === 'function' && isTurningMode()) {
@@ -203,8 +231,8 @@ function getStickerHighlightInfo(slotIdx) {
       const stepSlots = traceState.stepPositions[stepIdx] || [];
       const posIdx = stepSlots.indexOf(slotIdx);
       if (posIdx === -1) return { highlighted: false, badge: '', color: '#ffffff' };
-      const sameType = stepSlots.length === 2 && STICKERS[stepSlots[0]].type === STICKERS[stepSlots[1]].type;
-      return { highlighted: true, badge: sameType ? String(posIdx + 1) : '', color: '#38bdf8' };
+      const vis = getTraceSlotVisual(posIdx, true);
+      return { highlighted: true, badge: vis.badge, color: vis.color };
     }
 
     if (Array.isArray(foundSlotsThisTurn) && foundSlotsThisTurn.includes(slotIdx)) {
@@ -214,8 +242,8 @@ function getStickerHighlightInfo(slotIdx) {
       const startSlots = traceState.stepPositions[0] || [];
       const posIdx = startSlots.indexOf(slotIdx);
       if (posIdx !== -1) {
-        const sameType = startSlots.length === 2 && STICKERS[startSlots[0]].type === STICKERS[startSlots[1]].type;
-        return { highlighted: true, badge: sameType ? String(posIdx + 1) : '', color: '#ffffff' };
+        const vis = getTraceSlotVisual(posIdx, false);
+        return { highlighted: true, badge: vis.badge, color: vis.color };
       }
     }
     return { highlighted: false, badge: '', color: '#ffffff' };
@@ -471,7 +499,7 @@ function draw() {
         const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
         const cy = q2D.reduce((sum, p) => sum + p.y, 0) / 4;
         ctx.fillStyle = strokeCol;
-        ctx.font = `bold ${dotFront ? 16 : 14}px system-ui, sans-serif`;
+        ctx.font = `bold ${dotFront ? 15 : 13}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(isWrong ? '✕' : (hl.badge || '?'), cx, cy);
