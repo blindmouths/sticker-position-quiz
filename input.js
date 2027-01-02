@@ -59,20 +59,23 @@ function submitGuess(fromVoice = false) {
   const mode = document.getElementById('input-mode').value;
   const feedback = document.getElementById('feedback');
 
-  let matchedIdx = -1;
-  if (eitherOrderMode) {
-    matchedIdx = requiredAnswers.findIndex(ans => matchesTarget(raw, mode, ans));
-  } else if (matchesTarget(raw, mode, requiredAnswers[0])) {
-    matchedIdx = 0;
-  }
+  const eligible = typeof getEligibleAnswers === 'function'
+    ? getEligibleAnswers()
+    : (eitherOrderMode ? requiredAnswers : [requiredAnswers[0]]);
 
-  if (matchedIdx !== -1) {
-    const matched = requiredAnswers.splice(matchedIdx, 1)[0];
+  const hit = eligible.find(ans => matchesTarget(raw, mode, ans));
+
+  if (hit) {
+    const idxInReq = requiredAnswers.indexOf(hit);
+    if (idxInReq !== -1) requiredAnswers.splice(idxInReq, 1);
     input.value = '';
-    handleSolvedAnswerMatch(matched);
+    handleSolvedAnswerMatch(hit);
   } else if (!fromVoice) {
+    const outOfOrder = requiredAnswers.find(ans => matchesTarget(raw, mode, ans));
     feedback.style.color = 'var(--bad)';
-    feedback.textContent = `Not "${raw}" — try again!`;
+    feedback.textContent = outOfOrder
+      ? `That's ${outOfOrder.kind} — answer ${eligible.map(a => a.kind).join(' or ')} first!`
+      : `Not "${raw}" — try again!`;
     focusInputIfDesktop(true);
   }
 }
@@ -126,7 +129,9 @@ if (SpeechRecognition) {
 
         let localOffset = 0;
         while (localOffset < unconsumed.length && !turnLocked && requiredAnswers.length > 0) {
-          const candidatesToMatch = eitherOrderMode ? requiredAnswers : [requiredAnswers[0]];
+          const candidatesToMatch = typeof getEligibleAnswers === 'function'
+            ? getEligibleAnswers()
+            : (eitherOrderMode ? requiredAnswers : [requiredAnswers[0]]);
           let matchedThisStep = false;
 
           if (mode === 'number') {
