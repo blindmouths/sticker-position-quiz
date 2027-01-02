@@ -190,7 +190,7 @@ async function ensureCtcOnnxReady() {
     }
 
     if (!modelBytes) {
-      throw new Error('No .ONNX model loaded yet — tap "Load .ONNX" and select my_syllable_ctc_fp16.onnx!');
+      throw new Error('No .ONNX model loaded yet — tap "Load .ONNX" and select your .onnx file!');
     }
 
     const sess = await createOrtSessionFromBuffer(modelBytes);
@@ -217,7 +217,7 @@ function preprocessAudioForCtcOnnx(audio16k) {
     return null;
   }
 
-  // Gentle RMS window trim keeping full consonant onset + vowel tail + 100ms context
+  // Gentle RMS window trim (0.025x peak RMS) so softer trailing syllables are preserved
   const win = 320;
   let maxRms = 0;
   for (let i = 0; i + win <= audio16k.length; i += win) {
@@ -230,7 +230,7 @@ function preprocessAudioForCtcOnnx(audio16k) {
   let start = 0;
   let end = audio16k.length;
   if (maxRms > 1e-4) {
-    const rmsThresh = maxRms * 0.04;
+    const rmsThresh = maxRms * 0.025;
     let firstWin = -1;
     let lastWin = -1;
     for (let i = 0; i + win <= audio16k.length; i += win) {
@@ -242,8 +242,8 @@ function preprocessAudioForCtcOnnx(audio16k) {
       }
     }
     if (firstWin !== -1) {
-      start = Math.max(0, firstWin - 1600);
-      end = Math.min(audio16k.length, lastWin + 1600);
+      start = Math.max(0, firstWin - 1800);
+      end = Math.min(audio16k.length, lastWin + 1800);
     }
   }
 
@@ -328,7 +328,7 @@ async function runCtcOnnxInference(audio16k) {
 }
 
 // ============================================================================
-// 100 Coverage-Balanced CTC Training Prompts (Deterministic Seeded Schedule)
+// 200 Coverage-Balanced CTC Training Prompts (Batch 1: 1-100, Batch 2: 101-200)
 // ============================================================================
 function buildBalancedCtcPrompts() {
   const prompts = [];
@@ -346,6 +346,7 @@ function buildBalancedCtcPrompts() {
   for (const s of TURN_SYLLABLES_ONLY) counts[s] = 1;
   counts['Go'] = 1;
 
+  // Keep prompts 20..100 identical to Batch 1 so existing 100 clips stay aligned!
   const lengths = [2, 3, 3, 4, 4, 5];
   for (let i = 0; i < 81; i++) {
     const len = lengths[i % lengths.length];
@@ -364,6 +365,33 @@ function buildBalancedCtcPrompts() {
       prevCons = picked.s[0];
     }
     if (i % 12 === 5) {
+      seq.push('Go');
+      counts['Go'] = (counts['Go'] || 0) + 1;
+    }
+    prompts.push(seq);
+  }
+
+  // Prompts 101..200: Extra single-syllable drills (especially Gi/Ji/Li/Ri) + fast 3-5 syllable sequences
+  for (const lbl of ALL_VOICE_LABELS) {
+    prompts.push([lbl]);
+  }
+  for (let i = 0; i < 81; i++) {
+    const len = [3, 4, 4, 5][i % 4];
+    const pool = [...TURN_SYLLABLES_ONLY]
+      .map(s => ({ s, c: counts[s] || 0, r: rand() }))
+      .sort((a, b) => (a.c - b.c) || (a.r - b.r));
+
+    const seq = [];
+    let prevCons = '';
+    for (let slot = 0; slot < len; slot++) {
+      let idx = pool.findIndex(x => x.s[0] !== prevCons);
+      if (idx === -1) idx = 0;
+      const picked = pool.splice(idx, 1)[0];
+      seq.push(picked.s);
+      counts[picked.s] = (counts[picked.s] || 0) + 1;
+      prevCons = picked.s[0];
+    }
+    if (i % 10 === 4) {
       seq.push('Go');
       counts['Go'] = (counts['Go'] || 0) + 1;
     }
