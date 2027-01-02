@@ -104,7 +104,7 @@ function updateMirrorSlidersVisibility() {
   const box = document.getElementById('mirror-sliders-box');
   if (!mirrorSel || !btn || !box) return;
 
-  const isMirrors = isFullCube && mirrorSel.value === 'mirrors';
+  const isMirrors = isFullCube && (mirrorSel.value === 'mirrors' || mirrorSel.value === 'mirrors_colors');
   btn.classList.toggle('hidden', !isMirrors);
   if (!isMirrors) box.classList.add('hidden');
 }
@@ -195,6 +195,9 @@ function onSettingsChange() {
 
   const styleGroup = document.getElementById('cube-style-group');
   if (styleGroup) styleGroup.classList.toggle('hidden', !isFullCube);
+  if (typeof updateMirrorBlockControlsVisibility === 'function') {
+    updateMirrorBlockControlsVisibility();
+  }
   document.getElementById('full-cube-mirror-group').classList.toggle('hidden', !isFullCube);
   updateMirrorSlidersVisibility();
   document.getElementById('scramble-answer-group').classList.toggle('hidden', turning || display !== 'full_scrambled');
@@ -277,7 +280,6 @@ function pickStartSlotsForTrace(pool) {
   const edges = pickDistinctPiecesFromPool(pool.edges, reqE, usedPieces);
 
   if (reqAny > 0) {
-    // Remaining distinct pieces (capped at 8 corners total and 12 edges total)
     const remCornerSlots = pool.corners.filter(idx => !usedPieces.has(getPhysicalPieceId(idx)));
     const remEdgeSlots = pool.edges.filter(idx => !usedPieces.has(getPhysicalPieceId(idx)));
     const combinedRem = shuffleArray([...remCornerSlots, ...remEdgeSlots]);
@@ -444,8 +446,6 @@ function applyChosenOrientation(display, orientMode) {
     : '';
 }
 
-// Partial-order eligibility: corners must be answered in order (1..M), edges must be answered in order (1..N),
-// while corners and edges can be interleaved in any order!
 function getEligibleAnswers() {
   if (requiredAnswers.length === 0) return [];
   if (isTraceMode()) {
