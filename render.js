@@ -1,4 +1,4 @@
-// 3D Canvas Rendering + Mirror Block 3D Cuboids + 3D Mirror Reflections + Trackball + Tap Hit Testing
+// 3D Canvas Rendering + Mirror Block 3D Cuboids + Clipped Glass Mirror Reflections + Trackball + Tap Hit Testing
 const canvas = document.getElementById('cubeCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -304,7 +304,23 @@ function buildMirrorBlockRenderQuads() {
   return quads;
 }
 
-// Build true 3D reflected Mirror Block cuboids for a back-facing mirror plate `mirrorFaceIdx`
+// Compute the 4 screen-space corners of the framed mirror plate for `faceIdx`
+function getMirrorPlateCorners2D(faceIdx, expandFactor = 1.02) {
+  const { scale, dist } = getMirrorParams();
+  const face = FACES[faceIdx];
+  const n = face.normal;
+  const s = scale * expandFactor;
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([cu, cv]) => {
+    const p = [
+      n[0] * dist + cu * face.u[0] * s + cv * face.v[0] * s,
+      n[1] * dist + cu * face.u[1] * s + cv * face.v[1] * s,
+      n[2] * dist + cu * face.u[2] * s + cv * face.v[2] * s
+    ];
+    return project(transformPoint(p), true);
+  });
+}
+
+// Build true 3D reflected Mirror Block cuboids scaled to sit comfortably inside the mirror frame
 function buildReflectedMirrorBlockQuadsForFace(mirrorFaceIdx) {
   const finish = document.getElementById('mb-finish')?.value || 'silver';
   const isRubiks = finish === 'rubiks';
@@ -315,17 +331,19 @@ function buildReflectedMirrorBlockQuadsForFace(mirrorFaceIdx) {
   const origin3D = transformPoint([0, 0, 0]);
   const mirrorCenter = [n[0] * dist, n[1] * dist, n[2] * dist];
 
-  // Reflect point `p` across the back face plane (n·p = 1) into the mirror plate at `n * dist`,
-  // preserving true 3D height protrusion along `n` so tall blocks stick out and short ones recess!
+  // Fit max possible lateral block extent (~1.32) cleanly inside the mirror glass frame (1.28 * scale)
+  const lateralFit = 0.88 * scale;
+  const depthFit = 0.72 * scale;
+
   function reflectPointIntoMirror(p) {
     const heightAboveBase = (p[0] * n[0] + p[1] * n[1] + p[2] * n[2]) - 1.0;
     const baseOnFace = [p[0] - heightAboveBase * n[0], p[1] - heightAboveBase * n[1], p[2] - heightAboveBase * n[2]];
     const rel = [baseOnFace[0] - n[0], baseOnFace[1] - n[1], baseOnFace[2] - n[2]];
-    const reflHeight = -heightAboveBase * scale;
+    const reflHeight = -heightAboveBase * depthFit;
     return [
-      mirrorCenter[0] + rel[0] * scale + n[0] * reflHeight,
-      mirrorCenter[1] + rel[1] * scale + n[1] * reflHeight,
-      mirrorCenter[2] + rel[2] * scale + n[2] * reflHeight
+      mirrorCenter[0] + rel[0] * lateralFit + n[0] * reflHeight,
+      mirrorCenter[1] + rel[1] * lateralFit + n[1] * reflHeight,
+      mirrorCenter[2] + rel[2] * lateralFit + n[2] * reflHeight
     ];
   }
 
@@ -340,7 +358,6 @@ function buildReflectedMirrorBlockQuadsForFace(mirrorFaceIdx) {
 
   const quads = [];
   for (const cubie of PHYSICAL_CUBIES) {
-    // Only reflect the 9 cubies on this back layer
     const onBackLayer = (
       cubie.pos[0] * n[0] +
       cubie.pos[1] * n[1] +
@@ -351,14 +368,13 @@ function buildReflectedMirrorBlockQuadsForFace(mirrorFaceIdx) {
     const [[x0, x1], [y0, y1], [z0, z1]] = getMirrorBlockBoundsForCubie(cubie);
 
     for (const cf of CUBOID_FACES_DEF) {
-      // Skip the inward-facing core bottom face of the cubie
       const faceDotMirror = cf.normal[0] * n[0] + cf.normal[1] * n[1] + cf.normal[2] * n[2];
       if (faceDotMirror < -0.5) continue;
 
       const reflNorm = reflectNormalIntoMirror(cf.normal);
       const n3D = transformPoint(reflNorm);
       const nz = n3D[2] - origin3D[2];
-      if (nz <= 0) continue; // Culled relative to camera view of the mirror
+      if (nz <= 0) continue;
 
       const rawVerts = cf.verts(x0, x1, y0, y1, z0, z1).map(reflectPointIntoMirror);
       const q3D = rawVerts.map(transformPoint);
@@ -379,7 +395,7 @@ function buildReflectedMirrorBlockQuadsForFace(mirrorFaceIdx) {
       }
 
       const worldNorm = [n3D[0] - origin3D[0], n3D[1] - origin3D[1], nz];
-      const fillStyle = shadeMirrorBlockRgb(baseRgb, worldNorm, mat.metallic && !isRubiks, isInnerWall, 0.86);
+      const fillStyle = shadeMirrorBlockRgb(baseRgb, worldNorm, mat.metallic && !isRubiks, isInnerWall, 0.56);
 
       quads.push({
         q3D,
@@ -557,6 +573,8 @@ function hitTestStickerAtCanvasPos(cx, cy) {
     if (useMirrorBlocks && mirrorVal === 'mirrors') {
       for (let f = 0; f < 6; f++) {
         if (faceFacing[f]) continue;
+        const plate2D = getMirrorPlateCorners2D(f, 1.32);
+        if (!pointInQuad(cx, cy, plate2D)) continue;
         const reflQuads = buildReflectedMirrorBlockQuadsForFace(f);
         for (const rq of reflQuads) {
           if (rq.slotIdx < 0 || STICKERS[rq.slotIdx].type === 'center') continue;
@@ -628,31 +646,25 @@ function draw() {
   });
 
   if (useMirrors) {
-    const { scale, dist } = getMirrorParams();
+    const isMbRefl = useMirrorBlocks && mirrorVal === 'mirrors';
+    const plateExpand = isMbRefl ? 1.32 : 1.02;
+
     for (let f = 0; f < 6; f++) {
       if (faceFacing[f]) continue;
-      const face = FACES[f];
-      const n = face.normal;
-      const plateCorners = [[-1.02,-1.02],[1.02,-1.02],[1.02,1.02],[-1.02,1.02]].map(([cu, cv]) => {
-        const p = [
-          n[0] * dist + cu * face.u[0] * scale + cv * face.v[0] * scale,
-          n[1] * dist + cu * face.u[1] * scale + cv * face.v[1] * scale,
-          n[2] * dist + cu * face.u[2] * scale + cv * face.v[2] * scale
-        ];
-        return project(transformPoint(p), true);
-      });
+      const plateCorners = getMirrorPlateCorners2D(f, plateExpand);
 
       ctx.beginPath();
       ctx.moveTo(plateCorners[0].x, plateCorners[0].y);
       for (let i = 1; i < 4; i++) ctx.lineTo(plateCorners[i].x, plateCorners[i].y);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+      ctx.fillStyle = isMbRefl ? 'rgba(186, 230, 253, 0.055)' : 'rgba(255, 255, 255, 0.045)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(161, 161, 170, 0.32)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
 
-      if (useMirrorBlocks && mirrorVal === 'mirrors') {
+      if (isMbRefl) {
+        // Clip the 3D reflection strictly inside the mirror frame so it reads as a true mirror surface
+        ctx.save();
+        ctx.clip();
+
         const reflQuads = buildReflectedMirrorBlockQuadsForFace(f);
         for (const rq of reflQuads) {
           const q2D = rq.q3D.map(v => project(v, true));
@@ -672,12 +684,36 @@ function draw() {
           } else if (hl.highlighted) {
             drawStickerHighlight(q2D, true, hl.color, hl.badge);
           } else {
-            ctx.lineWidth = rq.isInnerWall ? 0.8 : 1.1;
-            ctx.strokeStyle = 'rgba(9, 9, 11, 0.72)';
+            ctx.lineWidth = rq.isInnerWall ? 0.7 : 1.0;
+            ctx.strokeStyle = 'rgba(9, 9, 11, 0.58)';
             ctx.stroke();
           }
         }
+
+        // Subtle diagonal glass reflection sheen across the mirror surface
+        ctx.beginPath();
+        ctx.moveTo(plateCorners[0].x, plateCorners[0].y);
+        ctx.lineTo(plateCorners[1].x, plateCorners[1].y);
+        ctx.lineTo(plateCorners[3].x, plateCorners[3].y);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(224, 242, 254, 0.035)';
+        ctx.fill();
+
+        ctx.restore();
+
+        // Crisp double-bevel mirror frame border on top of clipped content
+        ctx.beginPath();
+        ctx.moveTo(plateCorners[0].x, plateCorners[0].y);
+        for (let i = 1; i < 4; i++) ctx.lineTo(plateCorners[i].x, plateCorners[i].y);
+        ctx.closePath();
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
       } else {
+        ctx.strokeStyle = 'rgba(161, 161, 170, 0.32)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
         for (let idx = 0; idx < 54; idx++) {
           const s = STICKERS[idx];
           if (s.faceIdx !== f) continue;
