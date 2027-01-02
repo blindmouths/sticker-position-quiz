@@ -139,7 +139,7 @@ function ensureTurningModeUI() {
 
       <div style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:var(--muted);">
         <span style="white-space:nowrap;">Mic Gate:</span>
-        <input type="range" id="tm-mic-gate" min="0.02" max="0.16" step="0.005" value="0.04" style="flex:1;" />
+        <input type="range" id="tm-mic-gate" min="0.015" max="0.16" step="0.005" value="0.032" style="flex:1;" />
         <div style="width:65px; height:6px; background:#27272a; border-radius:3px; overflow:hidden;">
           <div id="tm-vu-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.04s;"></div>
         </div>
@@ -151,12 +151,12 @@ function ensureTurningModeUI() {
       <div id="tm-ctc-panel" class="hidden" style="background:#121215; border:1px solid var(--border); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.78rem;">
           <strong style="color:var(--text);">CTC Voice Dataset Recorder</strong>
-          <span id="tm-ctc-progress" style="color:var(--good); font-weight:700;">0 / 200 recorded</span>
+          <span id="tm-ctc-progress" style="color:var(--good); font-weight:700;">0 / 230 recorded</span>
         </div>
 
         <div style="background:#18181b; border:1px solid var(--border); border-radius:6px; padding:8px; display:flex; flex-direction:column; gap:6px;">
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.74rem; color:var(--muted);">
-            <span id="tm-ctc-step-label">Prompt 1 of 200</span>
+            <span id="tm-ctc-step-label">Prompt 1 of 230</span>
             <span id="tm-ctc-clip-badge" style="color:var(--muted);">Not recorded yet</span>
           </div>
           <div id="tm-ctc-prompt-text" style="text-align:center; font-size:1.45rem; font-weight:800; letter-spacing:2px; color:var(--accent); padding:4px 0;">Ta</div>
@@ -472,8 +472,9 @@ async function toggleCtcPromptRecording() {
 async function startCtcMicEngine(mode) {
   const fb = document.getElementById('tm-feedback');
   try {
+    // Disable browser noiseSuppression & autoGainControl so soft /l/ syllables (La, Lu, Li) aren't muted
     ctcMicStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false, channelCount: 1 }
     });
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     ctcAudioCtx = new AudioCtx();
@@ -486,7 +487,7 @@ async function startCtcMicEngine(mode) {
     let inSpeech = false;
     let silenceMs = 0;
     let voicedMs = 0;
-    let noiseFloor = 0.015;
+    let noiseFloor = 0.01;
     let calibBlocks = 8;
     const endSilenceThresholdMs = mode === 'live' ? 430 : 320;
 
@@ -500,13 +501,13 @@ async function startCtcMicEngine(mode) {
       const rms = Math.sqrt(sumSq / input.length);
 
       const gateSlider = document.getElementById('tm-mic-gate');
-      const minGate = gateSlider ? parseFloat(gateSlider.value) : 0.04;
-      const startThresh = Math.max(minGate, noiseFloor * 2.5);
-      const stopThresh = startThresh * 0.6;
+      const minGate = gateSlider ? parseFloat(gateSlider.value) : 0.032;
+      const startThresh = Math.max(minGate, noiseFloor * 2.3);
+      const stopThresh = startThresh * 0.58;
 
       const vu = document.getElementById('tm-vu-bar');
       if (vu) {
-        vu.style.width = `${Math.min(100, Math.round(rms * 420))}%`;
+        vu.style.width = `${Math.min(100, Math.round(rms * 520))}%`;
         vu.style.background = rms > startThresh ? '#22c55e' : '#52525b';
       }
 
@@ -518,7 +519,7 @@ async function startCtcMicEngine(mode) {
 
       const copy = new Float32Array(input);
       if (!inSpeech) {
-        if (rms < startThresh * 0.6) noiseFloor = Math.max(0.008, noiseFloor * 0.96 + rms * 0.04);
+        if (rms < startThresh * 0.6) noiseFloor = Math.max(0.005, noiseFloor * 0.96 + rms * 0.04);
         preRoll.push(copy);
         if (preRoll.length > 8) preRoll.shift();
 
@@ -539,7 +540,7 @@ async function startCtcMicEngine(mode) {
 
         const totalMs = activeChunks.length * blockMs;
         if (silenceMs >= endSilenceThresholdMs || totalMs >= 5000) {
-          if (voicedMs >= 95) {
+          if (voicedMs >= 85) {
             const totalSamples = activeChunks.reduce((sum, c) => sum + c.length, 0);
             const padSamples = Math.round(sampleRate * 0.18);
             const merged = new Float32Array(totalSamples + padSamples);
