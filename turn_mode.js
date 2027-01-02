@@ -96,7 +96,6 @@ const CTC_ONNX_STORE = 'models';
 
 let ortSession = null;
 let ortLoadPromise = null;
-let lastCtcDebugText = '';
 
 function loadScriptOnceForOrt(src) {
   return new Promise((resolve, reject) => {
@@ -190,7 +189,7 @@ async function ensureCtcOnnxReady() {
     }
 
     if (!modelBytes) {
-      throw new Error('No .ONNX model loaded yet — tap "Load .ONNX" and select my_syllable_ctc.onnx!');
+      throw new Error('No .ONNX model loaded yet — tap "Load .ONNX" and select my_syllable_ctc_fp16.onnx!');
     }
 
     const sess = await createOrtSessionFromBuffer(modelBytes);
@@ -219,7 +218,7 @@ function preprocessAudioForCtcOnnx(audio16k) {
   }
   if (peak < 1e-5) return null;
 
-  const thresh = peak * 0.06;
+  const thresh = peak * 0.08;
   let first = -1;
   let last = -1;
   for (let i = 0; i < audio16k.length; i++) {
@@ -230,7 +229,7 @@ function preprocessAudioForCtcOnnx(audio16k) {
   }
   if (first === -1) return null;
 
-  const pad = Math.floor(16000 * 0.06);
+  const pad = Math.floor(16000 * 0.05);
   const start = Math.max(0, first - pad);
   const end = Math.min(audio16k.length, last + pad + 1);
   const trimmed = audio16k.subarray(start, end);
@@ -257,10 +256,7 @@ function preprocessAudioForCtcOnnx(audio16k) {
 async function runCtcOnnxInference(audio16k) {
   const sess = await ensureCtcOnnxReady();
   const norm = preprocessAudioForCtcOnnx(audio16k);
-  if (!norm) {
-    lastCtcDebugText = 'audio too short';
-    return [];
-  }
+  if (!norm) return [];
 
   const inName = sess.inputNames[0] || 'input_values';
   const outName = sess.outputNames[0] || 'logits';
@@ -272,38 +268,13 @@ async function runCtcOnnxInference(audio16k) {
   const numFrames = dims[1];
   const numClasses = dims[2];
 
-  // Auto-calibrate per-clip blank offset so quantized INT8 drift never hides real spikes
-  let minGap = Infinity;
-  let peakNonBlankLbl = '';
-  let peakBlankVal = 0;
-  let peakNonBlankVal = -Infinity;
-
-  for (let t = 0; t < numFrames; t++) {
-    const base = t * numClasses;
-    const blankVal = data[base];
-    for (let c = 1; c < numClasses; c++) {
-      const v = data[base + c];
-      const gap = blankVal - v;
-      if (gap < minGap) {
-        minGap = gap;
-        peakNonBlankLbl = ALL_VOICE_LABELS[c - 1] || '';
-        peakBlankVal = blankVal;
-        peakNonBlankVal = v;
-      }
-    }
-  }
-
-  lastCtcDebugText = `frames=${numFrames}, blank=${peakBlankVal.toFixed(1)}, top=${peakNonBlankLbl}(${peakNonBlankVal.toFixed(1)})`;
-
-  // If INT8 shifted blank up globally, dynamically lower blank to just above the quietest non-blank gap + margin
-  const dynamicOffset = minGap > 0 ? (minGap + 0.8) : 0.0;
-
+  // Standard greedy CTC decoding matching PyTorch greedy_ctc_decode
   const decodedLabels = [];
   let prevTok = 0;
   for (let t = 0; t < numFrames; t++) {
     const base = t * numClasses;
     let bestTok = 0;
-    let bestVal = data[base] - dynamicOffset;
+    let bestVal = data[base];
     for (let c = 1; c < numClasses; c++) {
       if (data[base + c] > bestVal) {
         bestVal = data[base + c];
