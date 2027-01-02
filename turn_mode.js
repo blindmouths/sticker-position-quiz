@@ -217,8 +217,8 @@ function preprocessAudioForCtcOnnx(audio16k) {
     return null;
   }
 
-  // Use RMS-based window trimming (immune to single-sample mic clicks)
-  const win = 320; // 20ms
+  // Gentle RMS window trim keeping full consonant onset + vowel tail + 100ms context
+  const win = 320;
   let maxRms = 0;
   for (let i = 0; i + win <= audio16k.length; i += win) {
     let s = 0;
@@ -230,7 +230,7 @@ function preprocessAudioForCtcOnnx(audio16k) {
   let start = 0;
   let end = audio16k.length;
   if (maxRms > 1e-4) {
-    const rmsThresh = maxRms * 0.12;
+    const rmsThresh = maxRms * 0.04;
     let firstWin = -1;
     let lastWin = -1;
     for (let i = 0; i + win <= audio16k.length; i += win) {
@@ -242,8 +242,8 @@ function preprocessAudioForCtcOnnx(audio16k) {
       }
     }
     if (firstWin !== -1) {
-      start = Math.max(0, firstWin - 800);
-      end = Math.min(audio16k.length, lastWin + 800);
+      start = Math.max(0, firstWin - 1600);
+      end = Math.min(audio16k.length, lastWin + 1600);
     }
   }
 
@@ -253,20 +253,26 @@ function preprocessAudioForCtcOnnx(audio16k) {
     return null;
   }
 
+  // Ensure at least 6400 samples (0.40s) so Wav2Vec2 CNN has full temporal context
+  const targetLen = Math.max(6400, trimmed.length);
+  const padded = new Float32Array(targetLen);
+  const leftPad = Math.floor((targetLen - trimmed.length) / 2);
+  padded.set(trimmed, leftPad);
+
   let sum = 0;
-  for (let i = 0; i < trimmed.length; i++) sum += trimmed[i];
-  const mean = sum / trimmed.length;
+  for (let i = 0; i < padded.length; i++) sum += padded[i];
+  const mean = sum / padded.length;
 
   let sqSum = 0;
-  for (let i = 0; i < trimmed.length; i++) {
-    const d = trimmed[i] - mean;
+  for (let i = 0; i < padded.length; i++) {
+    const d = padded[i] - mean;
     sqSum += d * d;
   }
-  const std = Math.sqrt(sqSum / trimmed.length) + 1e-6;
+  const std = Math.sqrt(sqSum / padded.length) + 1e-6;
 
-  const norm = new Float32Array(trimmed.length);
-  for (let i = 0; i < trimmed.length; i++) {
-    norm[i] = (trimmed[i] - mean) / std;
+  const norm = new Float32Array(padded.length);
+  for (let i = 0; i < padded.length; i++) {
+    norm[i] = (padded[i] - mean) / std;
   }
   return norm;
 }
