@@ -235,19 +235,14 @@ async function handleOnnxFileSelected(event) {
 
 function clickTurnButton(syllable) {
   const moves = parseMoveNotationString(syllable);
-  if (moves.length > 0) {
-    handleTurnModeInput(moves[0]);
-  }
+  if (moves.length > 0) handleTurnModeInput(moves[0]);
 }
 
 function onTurnModeSettingChange(reinitSession) {
   saveSettings();
   updateTurningModeUI();
-  if (reinitSession) {
-    initTurnModeSession();
-  } else {
-    draw();
-  }
+  if (reinitSession) initTurnModeSession();
+  else draw();
 }
 
 function updateTurningModeUI() {
@@ -311,9 +306,7 @@ function updateTurningModeUI() {
   }
 }
 
-// ============================================================================
 // Live CTC ONNX Voice Recognizer + CTC Dataset Recorder
-// ============================================================================
 let ctcRecordedMap = {};
 let ctcCurrentIdx = 0;
 let ctcAudioCtx = null;
@@ -327,9 +320,7 @@ async function initCtcRecorderState() {
   try {
     const saved = await getAllCtcClipsFromDB();
     ctcRecordedMap = {};
-    for (const item of saved) {
-      ctcRecordedMap[item.promptIdx] = item;
-    }
+    for (const item of saved) ctcRecordedMap[item.promptIdx] = item;
     const firstUnrecorded = CTC_DRILL_PROMPTS.findIndex((_, idx) => !ctcRecordedMap[idx]);
     ctcCurrentIdx = firstUnrecorded !== -1 ? firstUnrecorded : 0;
   } catch (e) {
@@ -350,19 +341,13 @@ function updateCtcRecorderUI() {
 
   if (progEl) progEl.textContent = `${doneCount} / ${total} recorded`;
   if (stepEl) stepEl.textContent = `Prompt ${ctcCurrentIdx + 1} of ${total}`;
-
   const curPrompt = CTC_DRILL_PROMPTS[ctcCurrentIdx] || ['Ta'];
   if (promptEl) promptEl.textContent = curPrompt.join(' ');
 
   const existing = ctcRecordedMap[ctcCurrentIdx];
   if (badgeEl) {
-    if (existing) {
-      badgeEl.style.color = 'var(--good)';
-      badgeEl.textContent = '✓ Recorded (tap Record to redo)';
-    } else {
-      badgeEl.style.color = 'var(--muted)';
-      badgeEl.textContent = 'Not recorded yet';
-    }
+    badgeEl.style.color = existing ? 'var(--good)' : 'var(--muted)';
+    badgeEl.textContent = existing ? '✓ Recorded (tap Record to redo)' : 'Not recorded yet';
   }
   if (recBtn) {
     recBtn.textContent = micEngineMode === 'dataset'
@@ -376,9 +361,7 @@ function toggleCtcRecorderPanel(forceOpen = null) {
   if (!panel) return;
   const shouldOpen = forceOpen !== null ? forceOpen : panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !shouldOpen);
-  if (!shouldOpen && micEngineMode === 'dataset') {
-    stopCtcMicEngine();
-  }
+  if (!shouldOpen && micEngineMode === 'dataset') stopCtcMicEngine();
   updateCtcRecorderUI();
 }
 
@@ -428,7 +411,7 @@ async function processLiveCtcQueue() {
       if (syllables.length === 0) {
         if (fb) {
           fb.style.color = 'var(--muted)';
-          fb.textContent = 'CTC: (no syllable detected)';
+          fb.textContent = `CTC: none (${lastCtcDiag})`;
         }
         continue;
       }
@@ -458,10 +441,7 @@ async function processLiveCtcQueue() {
 }
 
 async function toggleCtcVoiceMic() {
-  if (micEngineMode === 'live') {
-    stopCtcMicEngine();
-    return;
-  }
+  if (micEngineMode === 'live') { stopCtcMicEngine(); return; }
   if (micEngineMode === 'dataset') stopCtcMicEngine();
 
   const fb = document.getElementById('tm-feedback');
@@ -476,7 +456,7 @@ async function toggleCtcVoiceMic() {
   } catch (err) {
     if (fb) {
       fb.style.color = 'var(--bad)';
-      fb.textContent = err.message || 'Load my_syllable_ctc.onnx first.';
+      fb.textContent = err.message || 'Load my_syllable_ctc_fp16.onnx first.';
     }
   } finally {
     if (btn) btn.disabled = false;
@@ -484,11 +464,7 @@ async function toggleCtcVoiceMic() {
 }
 
 async function toggleCtcPromptRecording() {
-  if (micEngineMode === 'dataset') {
-    stopCtcMicEngine();
-    updateCtcRecorderUI();
-    return;
-  }
+  if (micEngineMode === 'dataset') { stopCtcMicEngine(); updateCtcRecorderUI(); return; }
   if (micEngineMode === 'live') stopCtcMicEngine();
   await startCtcMicEngine('dataset');
   updateCtcRecorderUI();
@@ -504,7 +480,6 @@ async function startCtcMicEngine(mode) {
     ctcAudioCtx = new AudioCtx();
     const source = ctcAudioCtx.createMediaStreamSource(ctcMicStream);
     const sampleRate = ctcAudioCtx.sampleRate;
-
     ctcProcessor = ctcAudioCtx.createScriptProcessor(2048, 1, 1);
 
     const preRoll = [];
@@ -514,8 +489,7 @@ async function startCtcMicEngine(mode) {
     let voicedMs = 0;
     let noiseFloor = 0.015;
     let calibBlocks = 8;
-
-    const endSilenceThresholdMs = mode === 'live' ? 200 : 260;
+    const endSilenceThresholdMs = mode === 'live' ? 220 : 260;
 
     ctcProcessor.onaudioprocess = (e) => {
       if (!micEngineMode) return;
@@ -545,9 +519,7 @@ async function startCtcMicEngine(mode) {
 
       const copy = new Float32Array(input);
       if (!inSpeech) {
-        if (rms < startThresh * 0.6) {
-          noiseFloor = Math.max(0.008, noiseFloor * 0.96 + rms * 0.04);
-        }
+        if (rms < startThresh * 0.6) noiseFloor = Math.max(0.008, noiseFloor * 0.96 + rms * 0.04);
         preRoll.push(copy);
         if (preRoll.length > 5) preRoll.shift();
 
@@ -570,7 +542,7 @@ async function startCtcMicEngine(mode) {
         if (silenceMs >= endSilenceThresholdMs || totalMs >= 4000) {
           if (voicedMs >= 85) {
             const totalSamples = activeChunks.reduce((sum, c) => sum + c.length, 0);
-            const padSamples = Math.round(sampleRate * 0.12);
+            const padSamples = Math.round(sampleRate * 0.14);
             const merged = new Float32Array(totalSamples + padSamples);
             let offset = 0;
             for (const c of activeChunks) {
@@ -589,10 +561,7 @@ async function startCtcMicEngine(mode) {
               const record = { promptIdx: savedIdx, syllables, wavBytes };
               ctcRecordedMap[savedIdx] = record;
               saveCtcClipToDB(record).catch(() => {});
-
-              if (savedIdx + 1 < CTC_DRILL_PROMPTS.length) {
-                ctcCurrentIdx = savedIdx + 1;
-              }
+              if (savedIdx + 1 < CTC_DRILL_PROMPTS.length) ctcCurrentIdx = savedIdx + 1;
               updateCtcRecorderUI();
               if (fb) {
                 fb.style.color = 'var(--good)';
@@ -619,13 +588,10 @@ async function startCtcMicEngine(mode) {
       micBtn.textContent = mode === 'live' ? 'Stop' : 'Mic';
     }
     if (fb) {
-      if (mode === 'live') {
-        fb.style.color = 'var(--muted)';
-        fb.textContent = 'Personal CTC Mic active — speak single turns or rapid bursts...';
-      } else {
-        fb.style.color = 'var(--accent)';
-        fb.textContent = `Speak "${CTC_DRILL_PROMPTS[ctcCurrentIdx].join(' ')}" clearly...`;
-      }
+      fb.style.color = mode === 'live' ? 'var(--muted)' : 'var(--accent)';
+      fb.textContent = mode === 'live'
+        ? 'Personal CTC Mic active — speak single turns or rapid bursts...'
+        : `Speak "${CTC_DRILL_PROMPTS[ctcCurrentIdx].join(' ')}" clearly...`;
     }
   } catch (err) {
     if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = 'Microphone access denied or unavailable.'; }
@@ -634,23 +600,11 @@ async function startCtcMicEngine(mode) {
 
 function stopCtcMicEngine() {
   micEngineMode = null;
-  if (ctcProcessor) {
-    try { ctcProcessor.disconnect(); } catch (e) {}
-    ctcProcessor = null;
-  }
-  if (ctcMicStream) {
-    ctcMicStream.getTracks().forEach(t => t.stop());
-    ctcMicStream = null;
-  }
-  if (ctcAudioCtx) {
-    ctcAudioCtx.close().catch(() => {});
-    ctcAudioCtx = null;
-  }
+  if (ctcProcessor) { try { ctcProcessor.disconnect(); } catch (e) {} ctcProcessor = null; }
+  if (ctcMicStream) { ctcMicStream.getTracks().forEach(t => t.stop()); ctcMicStream = null; }
+  if (ctcAudioCtx) { ctcAudioCtx.close().catch(() => {}); ctcAudioCtx = null; }
   const micBtn = document.getElementById('tm-mic-btn');
-  if (micBtn) {
-    micBtn.classList.remove('listening');
-    micBtn.textContent = 'Mic';
-  }
+  if (micBtn) { micBtn.classList.remove('listening'); micBtn.textContent = 'Mic'; }
   const vu = document.getElementById('tm-vu-bar');
   if (vu) vu.style.width = '0%';
 }
@@ -672,16 +626,11 @@ function exportCtcDatasetZip() {
     if (fb) { fb.style.color = 'var(--bad)'; fb.textContent = 'Record at least a few prompts before downloading .ZIP.'; }
     return;
   }
-
-  if (micEngineMode === 'dataset') {
-    stopCtcMicEngine();
-    updateCtcRecorderUI();
-  }
+  if (micEngineMode === 'dataset') { stopCtcMicEngine(); updateCtcRecorderUI(); }
 
   const encoder = new TextEncoder();
   const csvLines = ['file,syllables'];
   const zipFiles = [];
-
   for (const idx of keys) {
     const rec = ctcRecordedMap[idx];
     const numStr = String(idx + 1).padStart(3, '0');
@@ -689,7 +638,6 @@ function exportCtcDatasetZip() {
     csvLines.push(`${relPath},${rec.syllables.join(' ')}`);
     zipFiles.push({ name: relPath, bytes: rec.wavBytes });
   }
-
   zipFiles.unshift({ name: 'labels.csv', bytes: encoder.encode(csvLines.join('\n') + '\n') });
 
   const zipBlob = buildUncompressedZipBlob(zipFiles);
