@@ -130,26 +130,22 @@ function syncMirrorModeOptions() {
   const prevVal = mirrorSel.value;
 
   const mirrorOpt = [...mirrorSel.options].find(o => o.value === 'mirrors');
-  let colorMirrorOpt = [...mirrorSel.options].find(o => o.value === 'mirrors_colors');
+  if (mirrorOpt) mirrorOpt.textContent = 'Mirrors';
 
+  const existingColorOpt = [...mirrorSel.options].find(o => o.value === 'mirrors_colors');
   if (isMb) {
-    if (mirrorOpt) mirrorOpt.textContent = 'Mirrors (3D Block Reflection)';
-    if (!colorMirrorOpt) {
-      colorMirrorOpt = document.createElement('option');
-      colorMirrorOpt.value = 'mirrors_colors';
-      colorMirrorOpt.textContent = 'Mirrors (Prime Colors)';
-      mirrorSel.appendChild(colorMirrorOpt);
+    if (!existingColorOpt) {
+      const opt = document.createElement('option');
+      opt.value = 'mirrors_colors';
+      opt.textContent = 'Mirrors (Colors)';
+      mirrorSel.appendChild(opt);
+    } else {
+      existingColorOpt.textContent = 'Mirrors (Colors)';
     }
-    colorMirrorOpt.hidden = false;
-    colorMirrorOpt.disabled = false;
-  } else {
-    if (mirrorOpt) mirrorOpt.textContent = 'Mirrors';
-    if (colorMirrorOpt) {
-      colorMirrorOpt.hidden = true;
-      colorMirrorOpt.disabled = true;
-      if (prevVal === 'mirrors_colors') {
-        mirrorSel.value = 'mirrors';
-      }
+  } else if (existingColorOpt) {
+    existingColorOpt.remove();
+    if (prevVal === 'mirrors_colors') {
+      mirrorSel.value = 'mirrors';
     }
   }
 }
@@ -503,6 +499,9 @@ function updateMirrorBlockControlsVisibility() {
   if (finishGrp) finishGrp.classList.toggle('hidden', !showMb);
   if (!showMb && box) box.classList.add('hidden');
   syncMirrorModeOptions();
+  if (typeof updateMirrorSlidersVisibility === 'function') {
+    updateMirrorSlidersVisibility();
+  }
 }
 
 function toggleMirrorBlockSliders() {
@@ -804,6 +803,14 @@ function loadSettings() {
         }
       }
     }
+    updateMirrorBlockControlsVisibility();
+    if (data['mirror-mode'] !== undefined) {
+      const mirrorEl = document.getElementById('mirror-mode');
+      if (mirrorEl && [...mirrorEl.options].some(o => o.value === String(data['mirror-mode']))) {
+        mirrorEl.value = data['mirror-mode'];
+      }
+    }
+
     const pieceSel = document.getElementById('piece-filter');
     const pool = getPoolForPieceAndRules('both', factorFilterEnabled, factorRules);
     if (pieceSel && !isPieceOptionValid(pieceSel.value, pool)) {
