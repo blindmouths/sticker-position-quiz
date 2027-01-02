@@ -160,18 +160,22 @@ function getMirroredQuad3D(s, pad = 0.04) {
 // ============================================================================
 // 3D Mirror Block Cuboid Geometry & Metallic / Rubik's Shading
 // ============================================================================
+function checkRenderMirrorBlockActive() {
+  const val = document.getElementById('cube-style')?.value || 'stickers';
+  return val === 'mirror_block' || val.startsWith('mirror_block_');
+}
+
 const MIRROR_BLOCK_MATERIALS = {
-  mirror_block_silver: { rgb: [212, 220, 232], metallic: true },
-  mirror_block_gold:   { rgb: [232, 186, 62],  metallic: true },
-  mirror_block_purple: { rgb: [168, 85, 247],  metallic: true },
-  mirror_block_green:  { rgb: [34, 197, 94],   metallic: true },
-  mirror_block_pink:   { rgb: [244, 114, 182], metallic: true },
-  mirror_block_blue:   { rgb: [59, 130, 246],  metallic: true },
-  mirror_block_red:    { rgb: [239, 68, 68],   metallic: true },
-  mirror_block_black:  { rgb: [52, 56, 66],    metallic: true }
+  silver: { rgb: [212, 220, 232], metallic: true },
+  gold:   { rgb: [232, 186, 62],  metallic: true },
+  purple: { rgb: [168, 85, 247],  metallic: true },
+  green:  { rgb: [34, 197, 94],   metallic: true },
+  pink:   { rgb: [244, 114, 182], metallic: true },
+  blue:   { rgb: [59, 130, 246],  metallic: true },
+  red:    { rgb: [239, 68, 68],   metallic: true },
+  black:  { rgb: [52, 56, 66],    metallic: true }
 };
 
-// Pre-group all 26 physical cubie slots by [px, py, pz]
 const PHYSICAL_CUBIES = (() => {
   const map = new Map();
   for (let idx = 0; idx < 54; idx++) {
@@ -213,11 +217,10 @@ function getMirrorBlockBoundsForCubie(cubie) {
       bounds.push([-outer + gap, -coreHalf - gap]);
     }
   }
-  return bounds; // [[x0,x1], [y0,y1], [z0,z1]]
+  return bounds;
 }
 
 function shadeMirrorBlockRgb(baseRgb, worldNormal, isMetallic, isInnerWall) {
-  // Light source from upper-front-left in camera space
   const lx = -0.45, ly = 0.68, lz = 0.58;
   const dot = worldNormal[0] * lx + worldNormal[1] * ly + worldNormal[2] * lz;
   let shade = 0.68 + 0.34 * Math.max(-0.5, dot);
@@ -233,9 +236,9 @@ function shadeMirrorBlockRgb(baseRgb, worldNormal, isMetallic, isInnerWall) {
 }
 
 function buildMirrorBlockRenderQuads() {
-  const style = document.getElementById('cube-style')?.value || 'mirror_block_silver';
-  const isRubiks = style === 'mirror_block_rubiks';
-  const mat = MIRROR_BLOCK_MATERIALS[style] || MIRROR_BLOCK_MATERIALS.mirror_block_silver;
+  const finish = document.getElementById('mb-finish')?.value || 'silver';
+  const isRubiks = finish === 'rubiks';
+  const mat = MIRROR_BLOCK_MATERIALS[finish] || MIRROR_BLOCK_MATERIALS.silver;
   const anim = window.activeTurnAnim;
   const turnFace = anim ? FACES[anim.faceIdx] : null;
   const origin3D = transformPoint([0, 0, 0]);
@@ -268,11 +271,11 @@ function buildMirrorBlockRenderQuads() {
 
       const n3D = transformPoint(rawNormal);
       const nz = n3D[2] - origin3D[2];
-      if (nz <= 0) continue; // Back-facing face of this individual cuboid
+      if (nz <= 0) continue;
 
       const q3D = rawVerts.map(transformPoint);
       const avgZ = q3D.reduce((s, p) => s + p[2], 0) / 4;
-      const slotIdx = cubie.slotsByFace[cf.fIdx]; // undefined if this is an inner side wall!
+      const slotIdx = cubie.slotsByFace[cf.fIdx];
       const isInnerWall = slotIdx === undefined;
 
       let baseRgb = mat.rgb;
@@ -298,7 +301,6 @@ function buildMirrorBlockRenderQuads() {
     }
   }
 
-  // Painter's algorithm: back-to-front by average Z
   quads.sort((a, b) => a.avgZ - b.avgZ);
   return quads;
 }
@@ -333,7 +335,6 @@ function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeTex
 
 let cachedSolvedMarkerSet = null;
 
-// Distinct high-contrast colors per sequence order (#1, #2, #3, ...) so same-type stickers stand apart clearly
 const TRACE_ORDER_PALETTE = [
   '#ffffff', // #1 Crisp White
   '#38bdf8', // #2 Sky Cyan
@@ -426,7 +427,7 @@ function hitTestStickerAtCanvasPos(cx, cy) {
   const display = document.getElementById('display-mode').value;
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
-  const useMirrorBlocks = isFullCube && typeof isMirrorBlockStyle === 'function' && isMirrorBlockStyle();
+  const useMirrorBlocks = isFullCube && checkRenderMirrorBlockActive();
   const origin3D = transformPoint([0, 0, 0]);
 
   const faceFacing = FACES.map(f => {
@@ -507,7 +508,7 @@ function draw() {
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const styleVal = document.getElementById('cube-style')?.value || 'stickers';
   const isStickerless = isFullCube && styleVal === 'stickerless';
-  const useMirrorBlocks = isFullCube && typeof isMirrorBlockStyle === 'function' && isMirrorBlockStyle();
+  const useMirrorBlocks = isFullCube && checkRenderMirrorBlockActive();
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
   const anim = window.activeTurnAnim;
 
