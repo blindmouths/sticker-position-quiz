@@ -214,10 +214,9 @@ async function ensureCtcOnnxReady() {
 function preprocessAudioForCtcOnnx(audio16k) {
   if (!audio16k || audio16k.length < 1600) {
     lastCtcDiag = `len=${audio16k ? audio16k.length : 0}`;
-    return null;
+    return { norm: null, rawTrimLen: 0 };
   }
 
-  // Gentle RMS window trim (0.02x peak RMS) so soft /l/ onsets and trailing syllables are preserved
   const win = 320;
   let maxRms = 0;
   for (let i = 0; i + win <= audio16k.length; i += win) {
@@ -242,22 +241,35 @@ function preprocessAudioForCtcOnnx(audio16k) {
       }
     }
     if (firstWin !== -1) {
-      start = Math.max(0, firstWin - 2000);
-      end = Math.min(audio16k.length, lastWin + 2000);
+      start = Math.max(0, firstWin - 2400);
+      end = Math.min(audio16k.length, lastWin + 2400);
     }
   }
 
   const trimmed = audio16k.subarray(start, end);
   if (trimmed.length < 1600) {
     lastCtcDiag = `trim=${trimmed.length}`;
-    return null;
+    return { norm: null, rawTrimLen: trimmed.length };
   }
 
-  // Ensure at least 6400 samples (0.40s) so Wav2Vec2 CNN has full temporal context
-  const targetLen = Math.max(6400, trimmed.length);
+  // Pad single syllables up to 12,800 samples (0.80s) using natural room-tone from the clip edges
+  // so Wav2Vec2 + BiGRU receives the same temporal context & noise floor as multi-syllable bursts
+  const targetLen = Math.max(12800, trimmed.length);
   const padded = new Float32Array(targetLen);
   const leftPad = Math.floor((targetLen - trimmed.length) / 2);
   padded.set(trimmed, leftPad);
+
+  const edgeSpan = Math.min(800, Math.floor(trimmed.length / 4));
+  if (edgeSpan > 32) {
+    for (let i = 0; i < leftPad; i++) {
+      padded[i] = trimmed[i % edgeSpan];
+    }
+    const rightStart = leftPad + trimmed.length;
+    const tailOffset = trimmed.length - edgeSpan;
+    for (let i = rightStart; i < targetLen; i++) {
+      padded[i] = trimmed[tailOffset + ((i - rightStart) % edgeSpan)];
+    }
+  }
 
   let sum = 0;
   for (let i = 0; i < padded.length; i++) sum += padded[i];
@@ -274,42 +286,17 @@ function preprocessAudioForCtcOnnx(audio16k) {
   for (let i = 0; i < padded.length; i++) {
     norm[i] = (padded[i] - mean) / std;
   }
-  return norm;
+  return { norm, rawTrimLen: trimmed.length };
 }
 
-async function runCtcOnnxInference(audio16k) {
-  const sess = await ensureCtcOnnxReady();
-  const norm = preprocessAudioForCtcOnnx(audio16k);
-  if (!norm) return [];
-
-  const inName = sess.inputNames[0] || 'input_values';
-  const outName = sess.outputNames[0] || 'logits';
-  const inputTensor = new window.ort.Tensor('float32', norm, [1, norm.length]);
-  const outputs = await sess.run({ [inName]: inputTensor });
-  const logits = outputs[outName];
-  const dims = logits.dims;
-  const data = logits.data;
-  const numFrames = dims[1];
-  const numClasses = dims[2];
-
-  let maxBlank = -Infinity;
-  let maxNonBlank = -Infinity;
-  let maxNonBlankLbl = '';
-
+function decodeLogitsWithBlankOffset(data, numFrames, numClasses, blankOffset) {
   const frameTokens = [];
   for (let t = 0; t < numFrames; t++) {
     const base = t * numClasses;
-    const bVal = data[base];
-    if (bVal > maxBlank) maxBlank = bVal;
-
     let bestTok = 0;
-    let bestVal = bVal;
+    let bestVal = data[base] - blankOffset;
     for (let c = 1; c < numClasses; c++) {
       const v = data[base + c];
-      if (v > maxNonBlank) {
-        maxNonBlank = v;
-        maxNonBlankLbl = ALL_VOICE_LABELS[c - 1] || '';
-      }
       if (v > bestVal) {
         bestVal = v;
         bestTok = c;
@@ -318,7 +305,7 @@ async function runCtcOnnxInference(audio16k) {
     frameTokens.push(bestTok);
   }
 
-  // Bridge single-frame (20ms) blank flickers inside a held vowel so "Tu" doesn't stutter into "Tu Tu"
+  // Bridge single-frame (20ms) blank flickers inside a held vowel
   for (let t = 1; t < frameTokens.length - 1; t++) {
     if (frameTokens[t] === 0 && frameTokens[t - 1] !== 0 && frameTokens[t - 1] === frameTokens[t + 1]) {
       frameTokens[t] = frameTokens[t - 1];
@@ -335,13 +322,54 @@ async function runCtcOnnxInference(audio16k) {
     }
     prevTok = tok;
   }
+  return decodedLabels;
+}
+
+async function runCtcOnnxInference(audio16k) {
+  const sess = await ensureCtcOnnxReady();
+  const { norm, rawTrimLen } = preprocessAudioForCtcOnnx(audio16k);
+  if (!norm) return [];
+
+  const inName = sess.inputNames[0] || 'input_values';
+  const outName = sess.outputNames[0] || 'logits';
+  const inputTensor = new window.ort.Tensor('float32', norm, [1, norm.length]);
+  const outputs = await sess.run({ [inName]: inputTensor });
+  const logits = outputs[outName];
+  const dims = logits.dims;
+  const data = logits.data;
+  const numFrames = dims[1];
+  const numClasses = dims[2];
+
+  let maxBlank = -Infinity;
+  let maxNonBlank = -Infinity;
+  let maxNonBlankLbl = '';
+  for (let t = 0; t < numFrames; t++) {
+    const base = t * numClasses;
+    if (data[base] > maxBlank) maxBlank = data[base];
+    for (let c = 1; c < numClasses; c++) {
+      if (data[base + c] > maxNonBlank) {
+        maxNonBlank = data[base + c];
+        maxNonBlankLbl = ALL_VOICE_LABELS[c - 1] || '';
+      }
+    }
+  }
+
+  let decodedLabels = decodeLogitsWithBlankOffset(data, numFrames, numClasses, 0.0);
+
+  // If a single-syllable utterance returned empty because blank slightly dominated, rescue top syllable
+  if (decodedLabels.length === 0 && rawTrimLen < 11000 && maxNonBlank > -1.0) {
+    const rescued = decodeLogitsWithBlankOffset(data, numFrames, numClasses, 2.2);
+    if (rescued.length >= 1) {
+      decodedLabels = [rescued[0]];
+    }
+  }
 
   lastCtcDiag = `n=${norm.length}, f=${numFrames}, b=${maxBlank.toFixed(1)}, top=${maxNonBlankLbl}(${maxNonBlank.toFixed(1)})`;
   return decodedLabels;
 }
 
 // ============================================================================
-// 230 Coverage-Balanced CTC Training Prompts (1-200 Preserved + 201-230 L/Consonant Booster)
+// 230 Coverage-Balanced CTC Training Prompts
 // ============================================================================
 function buildBalancedCtcPrompts() {
   const prompts = [];
@@ -359,7 +387,6 @@ function buildBalancedCtcPrompts() {
   for (const s of TURN_SYLLABLES_ONLY) counts[s] = 1;
   counts['Go'] = 1;
 
-  // Prompts 20..100 (Batch 1)
   const lengths = [2, 3, 3, 4, 4, 5];
   for (let i = 0; i < 81; i++) {
     const len = lengths[i % lengths.length];
@@ -384,7 +411,6 @@ function buildBalancedCtcPrompts() {
     prompts.push(seq);
   }
 
-  // Prompts 101..200 (Batch 2)
   for (const lbl of ALL_VOICE_LABELS) {
     prompts.push([lbl]);
   }
@@ -411,7 +437,6 @@ function buildBalancedCtcPrompts() {
     prompts.push(seq);
   }
 
-  // Prompts 201..230 (Batch 3: L-syllable & consonant-contrast booster)
   const hardExtras = [
     ['La'], ['Lu'], ['Li'], ['La'], ['Lu'], ['Li'],
     ['Ra'], ['Ru'], ['Ri'], ['Gi'], ['Ji'], ['Tu'],
