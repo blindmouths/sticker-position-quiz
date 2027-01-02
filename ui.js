@@ -1,4 +1,4 @@
-// Dynamic UI Controls, Trace & Turning Settings, Factor Filter Matrix, and Persistence
+// Dynamic UI Controls, Trace & Turning Settings, Mirror Block Cube Controls, Factor Filter Matrix & Persistence
 const PRIME_FACES_ORDERED = [
   { prime: 2,  name: 'White',  rgb: '255, 255, 255' },
   { prime: 3,  name: 'Red',    rgb: '185, 0, 0' },
@@ -7,6 +7,18 @@ const PRIME_FACES_ORDERED = [
   { prime: 11, name: 'Orange', rgb: '255, 89, 0' },
   { prime: 13, name: 'Yellow', rgb: '255, 213, 0' }
 ];
+
+// Default GAN-like Mirror Block face distances from center, strictly ordered: 2 < 3 < 5 < 7 < 11 < 13
+const DEFAULT_MIRROR_BLOCK_DISTS = {
+  2:  0.62, // White (shallowest)
+  3:  0.76, // Red
+  5:  0.90, // Blue
+  7:  1.04, // Green
+  11: 1.18, // Orange
+  13: 1.32  // Yellow (deepest)
+};
+let mirrorBlockDists = { ...DEFAULT_MIRROR_BLOCK_DISTS };
+
 let factorFilterEnabled = false;
 let factorRules = { 2: 'any', 3: 'any', 5: 'any', 7: 'any', 11: 'any', 13: 'any' };
 let pairGroupBy = 'piece';
@@ -23,6 +35,15 @@ const SETTING_IDS = [
   'tm-start-mode', 'tm-exec-mode', 'tm-batch-style', 'tm-anim', 'tm-notation',
   'tm-show-scramble', 'tm-show-moves', 'tm-cross-color', 'tm-mark-cross', 'tm-mark-f2l'
 ];
+
+function isMirrorBlockStyle() {
+  const val = document.getElementById('cube-style')?.value || 'stickers';
+  return val.startsWith('mirror_block_');
+}
+
+function getMirrorBlockDists() {
+  return { ...mirrorBlockDists };
+}
 
 function stickerMatchesRules(num, rules) {
   if (!num) return false;
@@ -335,12 +356,48 @@ function ensureDynamicUI() {
     styleGroup.id = 'cube-style-group';
     styleGroup.innerHTML = `
       <label>Cube Style</label>
-      <select id="cube-style" onchange="saveSettings(); draw();">
-        <option value="stickers">Stickers (Black Borders)</option>
-        <option value="stickerless">Stickerless (Flush Tiles)</option>
-      </select>
+      <div style="display: flex; gap: 6px; width: 100%; min-width: 0;">
+        <select id="cube-style" style="flex:1; min-width:0;" onchange="onCubeStyleChange()">
+          <option value="stickers">Stickers (Black Borders)</option>
+          <option value="stickerless">Stickerless (Flush Tiles)</option>
+          <option value="mirror_block_rubiks">Mirror Block (Rubik's Colors)</option>
+          <option value="mirror_block_silver">Mirror Block (Shiny Silver)</option>
+          <option value="mirror_block_gold">Mirror Block (Metallic Gold)</option>
+          <option value="mirror_block_purple">Mirror Block (Purple)</option>
+          <option value="mirror_block_green">Mirror Block (Emerald Green)</option>
+          <option value="mirror_block_pink">Mirror Block (Rose Pink)</option>
+          <option value="mirror_block_blue">Mirror Block (Cobalt Blue)</option>
+          <option value="mirror_block_red">Mirror Block (Crimson Red)</option>
+          <option value="mirror_block_black">Mirror Block (Obsidian Black)</option>
+        </select>
+        <button type="button" class="btn hidden" id="toggle-mb-sliders-btn" style="padding: 6px 8px; font-size: 0.82rem; flex-shrink: 0; white-space: nowrap;" onclick="toggleMirrorBlockSliders()">Sizes</button>
+      </div>
     `;
     group.parentNode.insertBefore(styleGroup, group);
+  }
+
+  if (!document.getElementById('mb-sliders-box')) {
+    const mbRowsHtml = PRIME_FACES_ORDERED.map(({ prime, name, rgb }) => `
+      <div style="display:flex; align-items:center; gap:6px; font-size:0.74rem;">
+        <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:rgb(${rgb}); border:1px solid rgba(255,255,255,0.4); flex-shrink:0;"></span>
+        <span style="min-width:64px; color:var(--text);"><strong>${prime}</strong> (${name})</span>
+        <input type="range" id="mb-dist-${prime}" min="0.45" max="1.60" step="0.01" value="${mirrorBlockDists[prime]}" style="flex:1; min-width:0;" oninput="onMirrorBlockSliderInput(${prime})" />
+        <span id="mb-val-${prime}" style="min-width:34px; text-align:right; color:var(--accent); font-family:monospace;">${mirrorBlockDists[prime].toFixed(2)}</span>
+      </div>
+    `).join('');
+
+    const mbBox = document.createElement('div');
+    mbBox.id = 'mb-sliders-box';
+    mbBox.className = 'hidden';
+    mbBox.style.cssText = 'width: 100%; max-width: 380px; margin: 4px 0 8px 0; display: flex; flex-direction: column; gap: 5px; background: var(--panel); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border);';
+    mbBox.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
+        <span style="font-size:0.76rem; font-weight:700; color:var(--muted);">Mirror Block Face Distances (2 &lt; 3 &lt; 5 &lt; 7 &lt; 11 &lt; 13)</span>
+        <button type="button" class="btn" style="padding:2px 7px; font-size:0.72rem;" onclick="resetMirrorBlockDists()">Reset</button>
+      </div>
+      ${mbRowsHtml}
+    `;
+    canvasEl.parentNode.insertBefore(mbBox, canvasEl.nextSibling);
   }
 
   if (!document.getElementById('trace-review-bar')) {
@@ -394,6 +451,60 @@ function ensureDynamicUI() {
     <input type="range" id="mirror-dist-slider" min="1.6" max="4.5" step="0.05" value="2.65" oninput="onMirrorSliderChange()" />
   `;
   canvasEl.parentNode.insertBefore(box, canvasEl.nextSibling);
+}
+
+function updateMirrorBlockControlsVisibility() {
+  const display = document.getElementById('display-mode')?.value || '';
+  const isFullCube = display === 'full_solved' || display === 'full_scrambled';
+  const showMb = isFullCube && isMirrorBlockStyle();
+  const btn = document.getElementById('toggle-mb-sliders-btn');
+  const box = document.getElementById('mb-sliders-box');
+  if (btn) btn.classList.toggle('hidden', !showMb);
+  if (!showMb && box) box.classList.add('hidden');
+}
+
+function toggleMirrorBlockSliders() {
+  const box = document.getElementById('mb-sliders-box');
+  if (box) box.classList.toggle('hidden');
+}
+
+function syncMirrorBlockSliderUI() {
+  const primes = [2, 3, 5, 7, 11, 13];
+  for (const p of primes) {
+    const sl = document.getElementById(`mb-dist-${p}`);
+    const vl = document.getElementById(`mb-val-${p}`);
+    if (sl) sl.value = mirrorBlockDists[p].toFixed(2);
+    if (vl) vl.textContent = mirrorBlockDists[p].toFixed(2);
+  }
+}
+
+function onMirrorBlockSliderInput(prime) {
+  const primes = [2, 3, 5, 7, 11, 13];
+  const idx = primes.indexOf(prime);
+  const sl = document.getElementById(`mb-dist-${prime}`);
+  if (!sl || idx === -1) return;
+
+  const minAllowed = idx === 0 ? 0.45 : +(mirrorBlockDists[primes[idx - 1]] + 0.03).toFixed(2);
+  const maxAllowed = idx === primes.length - 1 ? 1.60 : +(mirrorBlockDists[primes[idx + 1]] - 0.03).toFixed(2);
+  let val = parseFloat(sl.value);
+  val = Math.max(minAllowed, Math.min(maxAllowed, val));
+  mirrorBlockDists[prime] = +val.toFixed(2);
+  syncMirrorBlockSliderUI();
+  saveSettings();
+  draw();
+}
+
+function resetMirrorBlockDists() {
+  mirrorBlockDists = { ...DEFAULT_MIRROR_BLOCK_DISTS };
+  syncMirrorBlockSliderUI();
+  saveSettings();
+  draw();
+}
+
+function onCubeStyleChange() {
+  updateMirrorBlockControlsVisibility();
+  saveSettings();
+  draw();
 }
 
 function onTraceStickerCountChange(changedType) {
@@ -606,7 +717,7 @@ function updatePairPreviewText() {
 
 function saveSettings() {
   try {
-    const data = { pairGroupBy, pairPieceOrder, factorFilterEnabled, factorRules };
+    const data = { pairGroupBy, pairPieceOrder, factorFilterEnabled, factorRules, mirrorBlockDists };
     for (const id of SETTING_IDS) {
       const el = document.getElementById(id);
       if (el) data[id] = el.value;
@@ -625,6 +736,18 @@ function loadSettings() {
     if (data.pairPieceOrder) pairPieceOrder = data.pairPieceOrder;
     if (typeof data.factorFilterEnabled === 'boolean') factorFilterEnabled = data.factorFilterEnabled;
     if (data.factorRules) factorRules = { ...factorRules, ...data.factorRules };
+    if (data.mirrorBlockDists) {
+      const primes = [2, 3, 5, 7, 11, 13];
+      let validOrder = true;
+      for (let i = 0; i < primes.length; i++) {
+        const v = Number(data.mirrorBlockDists[primes[i]]);
+        if (!Number.isFinite(v) || (i > 0 && v <= Number(data.mirrorBlockDists[primes[i - 1]]))) {
+          validOrder = false;
+          break;
+        }
+      }
+      if (validOrder) mirrorBlockDists = { ...mirrorBlockDists, ...data.mirrorBlockDists };
+    }
 
     for (const id of SETTING_IDS) {
       if (id === 'front-prime') continue;
@@ -644,6 +767,8 @@ function loadSettings() {
         frontEl.value = data['front-prime'];
       }
     }
+    syncMirrorBlockSliderUI();
+    updateMirrorBlockControlsVisibility();
     syncPairSegUI();
     syncFactorFilterUI();
   } catch (e) {}
