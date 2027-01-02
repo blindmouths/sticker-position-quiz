@@ -252,11 +252,11 @@ function onInputModeChange() {
   else focusInputIfDesktop();
 }
 
-function pickDistinctPiecesFromPool(candidateSlots, count) {
+function pickDistinctPiecesFromPool(candidateSlots, count, existingUsedPieces = null) {
   if (count <= 0) return [];
   const shuffled = shuffleArray(candidateSlots);
   const picked = [];
-  const usedPieces = new Set();
+  const usedPieces = existingUsedPieces || new Set();
   for (const idx of shuffled) {
     const pid = typeof getPhysicalPieceId === 'function' ? getPhysicalPieceId(idx) : idx;
     if (usedPieces.has(pid)) continue;
@@ -268,10 +268,32 @@ function pickDistinctPiecesFromPool(candidateSlots, count) {
 }
 
 function pickStartSlotsForTrace(pool) {
-  const reqC = Math.max(0, Math.min(8, parseInt(document.getElementById('trace-corner-count')?.value, 10) || 0));
-  const reqE = Math.max(0, Math.min(12, parseInt(document.getElementById('trace-edge-count')?.value, 10) || 0));
-  const corners = pickDistinctPiecesFromPool(pool.corners, reqC);
-  const edges = pickDistinctPiecesFromPool(pool.edges, reqE);
+  const { reqC, reqE, reqAny } = typeof getTraceCounts === 'function'
+    ? getTraceCounts()
+    : { reqC: 0, reqE: 0, reqAny: 1 };
+
+  const usedPieces = new Set();
+  const corners = pickDistinctPiecesFromPool(pool.corners, reqC, usedPieces);
+  const edges = pickDistinctPiecesFromPool(pool.edges, reqE, usedPieces);
+
+  if (reqAny > 0) {
+    // Remaining distinct pieces (capped at 8 corners total and 12 edges total)
+    const remCornerSlots = pool.corners.filter(idx => !usedPieces.has(getPhysicalPieceId(idx)));
+    const remEdgeSlots = pool.edges.filter(idx => !usedPieces.has(getPhysicalPieceId(idx)));
+    const combinedRem = shuffleArray([...remCornerSlots, ...remEdgeSlots]);
+
+    for (const idx of combinedRem) {
+      if ((corners.length + edges.length) >= (reqC + reqE + reqAny)) break;
+      const pid = getPhysicalPieceId(idx);
+      if (usedPieces.has(pid)) continue;
+      if (STICKERS[idx].type === 'corner' && corners.length >= 8) continue;
+      if (STICKERS[idx].type === 'edge' && edges.length >= 12) continue;
+      usedPieces.add(pid);
+      if (STICKERS[idx].type === 'corner') corners.push(idx);
+      else edges.push(idx);
+    }
+  }
+
   const combined = [...corners, ...edges];
   if (combined.length === 0 && pool.items.length > 0) {
     return [pool.items[Math.floor(Math.random() * pool.items.length)]];
@@ -297,10 +319,11 @@ function buildDeck() {
   const pool = getPoolForPieceAndRules(filter, factorFilterEnabled, factorRules);
 
   if (isTraceMode()) {
-    const reqC = Math.max(0, Math.min(8, parseInt(document.getElementById('trace-corner-count')?.value, 10) || 0));
-    const reqE = Math.max(0, Math.min(12, parseInt(document.getElementById('trace-edge-count')?.value, 10) || 0));
-    if (reqC + reqE === 1) {
-      const base = reqC === 1 ? pool.corners : pool.edges;
+    const { reqC, reqE, reqAny } = typeof getTraceCounts === 'function'
+      ? getTraceCounts()
+      : { reqC: 0, reqE: 0, reqAny: 1 };
+    if (reqC + reqE + reqAny === 1) {
+      const base = reqC === 1 ? pool.corners : (reqE === 1 ? pool.edges : pool.items);
       deckQueue = shuffleArray(base).map(idx => [idx]);
     } else {
       const deckSize = Math.max(12, Math.min(24, Math.max(pool.distinctCorners, pool.distinctEdges)));
