@@ -134,7 +134,7 @@ function ensureDynamicUI() {
           <label>Turn Selection</label>
           <select id="trace-active-only" onchange="onSettingsChange()">
             <option value="any">Any Valid Turn</option>
-            <option value="active_only">Only Moves Active Stickers</option>
+            <option value="active_only">Always Moves Active Sticker</option>
           </select>
         </div>
         <div class="control-group">
