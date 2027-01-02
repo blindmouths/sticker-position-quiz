@@ -268,12 +268,15 @@ async function runCtcOnnxInference(audio16k) {
   const numFrames = dims[1];
   const numClasses = dims[2];
 
+  // Compensate for INT8 quantization drift on <blank> (class 0) logit
+  const BLANK_OFFSET = 2.5;
+
   const decodedLabels = [];
   let prevTok = 0;
   for (let t = 0; t < numFrames; t++) {
     const base = t * numClasses;
     let bestTok = 0;
-    let bestVal = data[base];
+    let bestVal = data[base] - BLANK_OFFSET;
     for (let c = 1; c < numClasses; c++) {
       if (data[base + c] > bestVal) {
         bestVal = data[base + c];
