@@ -218,7 +218,7 @@ function preprocessAudioForCtcOnnx(audio16k) {
   }
   if (peak < 1e-5) return null;
 
-  const thresh = peak * 0.08;
+  const thresh = peak * 0.06;
   let first = -1;
   let last = -1;
   for (let i = 0; i < audio16k.length; i++) {
@@ -229,7 +229,7 @@ function preprocessAudioForCtcOnnx(audio16k) {
   }
   if (first === -1) return null;
 
-  const pad = Math.floor(16000 * 0.05);
+  const pad = Math.floor(16000 * 0.06);
   const start = Math.max(0, first - pad);
   const end = Math.min(audio16k.length, last + pad + 1);
   const trimmed = audio16k.subarray(start, end);
@@ -258,9 +258,11 @@ async function runCtcOnnxInference(audio16k) {
   const norm = preprocessAudioForCtcOnnx(audio16k);
   if (!norm) return [];
 
+  const inName = sess.inputNames[0] || 'input_values';
+  const outName = sess.outputNames[0] || 'logits';
   const inputTensor = new window.ort.Tensor('float32', norm, [1, norm.length]);
-  const outputs = await sess.run({ input_values: inputTensor });
-  const logits = outputs.logits;
+  const outputs = await sess.run({ [inName]: inputTensor });
+  const logits = outputs[outName];
   const dims = logits.dims;
   const data = logits.data;
   const numFrames = dims[1];
