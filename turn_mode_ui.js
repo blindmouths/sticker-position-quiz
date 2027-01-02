@@ -306,7 +306,6 @@ function updateTurningModeUI() {
   }
 }
 
-// Live CTC ONNX Voice Recognizer + CTC Dataset Recorder
 let ctcRecordedMap = {};
 let ctcCurrentIdx = 0;
 let ctcAudioCtx = null;
@@ -489,7 +488,7 @@ async function startCtcMicEngine(mode) {
     let voicedMs = 0;
     let noiseFloor = 0.015;
     let calibBlocks = 8;
-    const endSilenceThresholdMs = mode === 'live' ? 220 : 260;
+    const endSilenceThresholdMs = mode === 'live' ? 340 : 280;
 
     ctcProcessor.onaudioprocess = (e) => {
       if (!micEngineMode) return;
@@ -521,7 +520,7 @@ async function startCtcMicEngine(mode) {
       if (!inSpeech) {
         if (rms < startThresh * 0.6) noiseFloor = Math.max(0.008, noiseFloor * 0.96 + rms * 0.04);
         preRoll.push(copy);
-        if (preRoll.length > 5) preRoll.shift();
+        if (preRoll.length > 7) preRoll.shift();
 
         if (rms > startThresh) {
           inSpeech = true;
@@ -539,10 +538,10 @@ async function startCtcMicEngine(mode) {
         }
 
         const totalMs = activeChunks.length * blockMs;
-        if (silenceMs >= endSilenceThresholdMs || totalMs >= 4000) {
-          if (voicedMs >= 85) {
+        if (silenceMs >= endSilenceThresholdMs || totalMs >= 4500) {
+          if (voicedMs >= 100) {
             const totalSamples = activeChunks.reduce((sum, c) => sum + c.length, 0);
-            const padSamples = Math.round(sampleRate * 0.14);
+            const padSamples = Math.round(sampleRate * 0.16);
             const merged = new Float32Array(totalSamples + padSamples);
             let offset = 0;
             for (const c of activeChunks) {
