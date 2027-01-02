@@ -1,4 +1,4 @@
-// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, CTC Dataset Recorder & ZIP Exporter, Cross & F2L
+// Interactive Turning Mode: WCA/Syllable Converter, Unlimited Undo/Redo, Custom CTC ONNX Engine & Dataset Recorder, Cross & F2L
 const WCA_FACE_FOR_PRIME = { 2: 'U', 13: 'D', 7: 'F', 5: 'B', 3: 'R', 11: 'L' };
 const PRIME_FOR_WCA_FACE = { U: 2, D: 13, F: 7, B: 5, R: 3, L: 11 };
 
@@ -87,16 +87,215 @@ function parseMoveNotationString(rawText) {
 }
 
 // ============================================================================
+// Personal CTC ONNX Runtime-Web Inference Engine (Offline IndexedDB + Repo)
+// ============================================================================
+const ORT_CDN_BASE = ['https:', '//', 'cdn.', 'jsdelivr', '.net', '/npm/onnxruntime-web@1.20.1/dist/'].join('');
+const ORT_SCRIPT_URL = ORT_CDN_BASE + 'ort.min.js';
+const CTC_ONNX_DB_NAME = 'rubiks_ctc_onnx_model_db_v1';
+const CTC_ONNX_STORE = 'models';
+
+let ortSession = null;
+let ortLoadPromise = null;
+
+function loadScriptOnceForOrt(src) {
+  return new Promise((resolve, reject) => {
+    if (window.ort) { resolve(); return; }
+    if ([...document.scripts].some(s => s.src === src && s.dataset.loaded === '1')) {
+      resolve();
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onload = () => { s.dataset.loaded = '1'; resolve(); };
+    s.onerror = () => reject(new Error('Failed to load ONNX Runtime Web'));
+    document.head.appendChild(s);
+  });
+}
+
+function openCtcOnnxModelDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(CTC_ONNX_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(CTC_ONNX_STORE)) {
+        db.createObjectStore(CTC_ONNX_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveOnnxBytesToIndexedDB(arrayBuffer) {
+  const db = await openCtcOnnxModelDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(CTC_ONNX_STORE, 'readwrite');
+    tx.objectStore(CTC_ONNX_STORE).put(arrayBuffer, 'my_syllable_ctc');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function loadOnnxBytesFromIndexedDB() {
+  try {
+    const db = await openCtcOnnxModelDB();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(CTC_ONNX_STORE, 'readonly');
+      const req = tx.objectStore(CTC_ONNX_STORE).get('my_syllable_ctc');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch (e) {
+    return null;
+  }
+}
+
+async function createOrtSessionFromBuffer(arrayBuffer) {
+  await loadScriptOnceForOrt(ORT_SCRIPT_URL);
+  window.ort.env.wasm.wasmPaths = ORT_CDN_BASE;
+  window.ort.env.wasm.numThreads = 1;
+  if (ortSession) {
+    try { await ortSession.release(); } catch (e) {}
+    ortSession = null;
+  }
+  ortSession = await window.ort.InferenceSession.create(new Uint8Array(arrayBuffer), {
+    executionProviders: ['wasm']
+  });
+  return ortSession;
+}
+
+async function ensureCtcOnnxReady() {
+  if (ortSession) return ortSession;
+  if (ortLoadPromise) return ortLoadPromise;
+
+  ortLoadPromise = (async () => {
+    const fb = document.getElementById('tm-feedback');
+    if (fb) {
+      fb.style.color = 'var(--muted)';
+      fb.textContent = 'Loading your CTC syllable model...';
+    }
+
+    let modelBytes = await loadOnnxBytesFromIndexedDB();
+
+    if (!modelBytes) {
+      try {
+        const resp = await fetch('./my_syllable_ctc.onnx');
+        if (resp.ok) {
+          modelBytes = await resp.arrayBuffer();
+          await saveOnnxBytesToIndexedDB(modelBytes).catch(() => {});
+        }
+      } catch (e) {}
+    }
+
+    if (!modelBytes) {
+      throw new Error('No .ONNX model loaded yet — tap "Load .ONNX" and select my_syllable_ctc.onnx!');
+    }
+
+    const sess = await createOrtSessionFromBuffer(modelBytes);
+    if (fb) {
+      fb.style.color = 'var(--good)';
+      fb.textContent = 'CTC Syllable Model loaded & ready! Tap Mic to speak.';
+    }
+    return sess;
+  })();
+
+  try {
+    const res = await ortLoadPromise;
+    ortLoadPromise = null;
+    return res;
+  } catch (err) {
+    ortLoadPromise = null;
+    throw err;
+  }
+}
+
+function preprocessAudioForCtcOnnx(audio16k) {
+  let peak = 0;
+  for (let i = 0; i < audio16k.length; i++) {
+    const a = Math.abs(audio16k[i]);
+    if (a > peak) peak = a;
+  }
+  if (peak < 1e-5) return null;
+
+  const thresh = peak * 0.08;
+  let first = -1;
+  let last = -1;
+  for (let i = 0; i < audio16k.length; i++) {
+    if (Math.abs(audio16k[i]) > thresh) {
+      if (first === -1) first = i;
+      last = i;
+    }
+  }
+  if (first === -1) return null;
+
+  const pad = Math.floor(16000 * 0.05);
+  const start = Math.max(0, first - pad);
+  const end = Math.min(audio16k.length, last + pad + 1);
+  const trimmed = audio16k.subarray(start, end);
+  if (trimmed.length < 800) return null;
+
+  let sum = 0;
+  for (let i = 0; i < trimmed.length; i++) sum += trimmed[i];
+  const mean = sum / trimmed.length;
+
+  let sqSum = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    const d = trimmed[i] - mean;
+    sqSum += d * d;
+  }
+  const std = Math.sqrt(sqSum / trimmed.length) + 1e-6;
+
+  const norm = new Float32Array(trimmed.length);
+  for (let i = 0; i < trimmed.length; i++) {
+    norm[i] = (trimmed[i] - mean) / std;
+  }
+  return norm;
+}
+
+async function runCtcOnnxInference(audio16k) {
+  const sess = await ensureCtcOnnxReady();
+  const norm = preprocessAudioForCtcOnnx(audio16k);
+  if (!norm) return [];
+
+  const inputTensor = new window.ort.Tensor('float32', norm, [1, norm.length]);
+  const outputs = await sess.run({ input_values: inputTensor });
+  const logits = outputs.logits;
+  const dims = logits.dims;
+  const data = logits.data;
+  const numFrames = dims[1];
+  const numClasses = dims[2];
+
+  const decodedLabels = [];
+  let prevTok = 0;
+  for (let t = 0; t < numFrames; t++) {
+    const base = t * numClasses;
+    let bestTok = 0;
+    let bestVal = data[base];
+    for (let c = 1; c < numClasses; c++) {
+      if (data[base + c] > bestVal) {
+        bestVal = data[base + c];
+        bestTok = c;
+      }
+    }
+    if (bestTok !== 0 && bestTok !== prevTok) {
+      const lbl = ALL_VOICE_LABELS[bestTok - 1];
+      if (lbl) decodedLabels.push(lbl);
+    }
+    prevTok = bestTok;
+  }
+  return decodedLabels;
+}
+
+// ============================================================================
 // 100 Coverage-Balanced CTC Training Prompts (Deterministic Seeded Schedule)
 // ============================================================================
 function buildBalancedCtcPrompts() {
   const prompts = [];
-  // 1-19: Single-syllable anchors (1 of each syllable + Go)
   for (const lbl of ALL_VOICE_LABELS) {
     prompts.push([lbl]);
   }
 
-  // Deterministic PRNG so prompt indices stay consistent across page reloads
   let seed = 20270101;
   function rand() {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -107,7 +306,6 @@ function buildBalancedCtcPrompts() {
   for (const s of TURN_SYLLABLES_ONLY) counts[s] = 1;
   counts['Go'] = 1;
 
-  // 20-100: 81 multi-syllable sequences (lengths 2, 3, 4, 5) balanced across all 18 syllables + occasional trailing Go
   const lengths = [2, 3, 3, 4, 4, 5];
   for (let i = 0; i < 81; i++) {
     const len = lengths[i % lengths.length];
@@ -125,7 +323,6 @@ function buildBalancedCtcPrompts() {
       counts[picked.s] = (counts[picked.s] || 0) + 1;
       prevCons = picked.s[0];
     }
-    // Include 'Go' at the end of every 12th sequence so CTC learns 'Go' in continuous speech too
     if (i % 12 === 5) {
       seq.push('Go');
       counts['Go'] = (counts['Go'] || 0) + 1;
@@ -155,8 +352,8 @@ function encodeFloat32ToWavBytes(samples16k, sampleRate = 16000) {
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // Mono
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true);
@@ -208,7 +405,7 @@ function buildUncompressedZipBlob(files) {
     lv.setUint32(0, 0x04034b50, true);
     lv.setUint16(4, 20, true);
     lv.setUint16(6, 0, true);
-    lv.setUint16(8, 0, true); // store (no compression, WAV is already dense)
+    lv.setUint16(8, 0, true);
     lv.setUint16(10, 0, true);
     lv.setUint16(12, 0, true);
     lv.setUint32(14, crc, true);
@@ -260,7 +457,6 @@ function buildUncompressedZipBlob(files) {
   return new Blob([...localParts, ...centralParts, new Uint8Array(eocd)], { type: 'application/zip' });
 }
 
-// IndexedDB Persistence for Recorded CTC WAV Clips (survives page refreshes)
 const CTC_DB_NAME = 'rubiks_ctc_dataset_db_v1';
 const CTC_STORE_NAME = 'clips';
 
