@@ -26,7 +26,7 @@ let pairPieceOrder = 'corner_edge';
 
 const STORAGE_KEY = 'rubiks_prime_trainer_settings_v1';
 const SETTING_IDS = [
-  'quiz-mode', 'display-mode', 'cube-style', 'mirror-mode', 'mirror-size-slider', 'mirror-dist-slider',
+  'quiz-mode', 'display-mode', 'cube-style', 'mb-finish', 'mirror-mode', 'mirror-size-slider', 'mirror-dist-slider',
   'scramble-target', 'orientation-mode', 'random-orient-order', 'top-prime',
   'front-prime', 'fixed-view-angle', 'piece-filter', 'trace-corner-count', 'trace-edge-count', 'trace-any-count',
   'session-mode', 'deck-basis', 'show-counter', 'input-mode', 'voice-continuous',
@@ -38,7 +38,7 @@ const SETTING_IDS = [
 
 function isMirrorBlockStyle() {
   const val = document.getElementById('cube-style')?.value || 'stickers';
-  return val.startsWith('mirror_block_');
+  return val === 'mirror_block' || val.startsWith('mirror_block_');
 }
 
 function getMirrorBlockDists() {
@@ -356,24 +356,35 @@ function ensureDynamicUI() {
     styleGroup.id = 'cube-style-group';
     styleGroup.innerHTML = `
       <label>Cube Style</label>
-      <div style="display: flex; gap: 6px; width: 100%; min-width: 0;">
-        <select id="cube-style" style="flex:1; min-width:0;" onchange="onCubeStyleChange()">
-          <option value="stickers">Stickers (Black Borders)</option>
-          <option value="stickerless">Stickerless (Flush Tiles)</option>
-          <option value="mirror_block_rubiks">Mirror Block (Rubik's Colors)</option>
-          <option value="mirror_block_silver">Mirror Block (Shiny Silver)</option>
-          <option value="mirror_block_gold">Mirror Block (Metallic Gold)</option>
-          <option value="mirror_block_purple">Mirror Block (Purple)</option>
-          <option value="mirror_block_green">Mirror Block (Emerald Green)</option>
-          <option value="mirror_block_pink">Mirror Block (Rose Pink)</option>
-          <option value="mirror_block_blue">Mirror Block (Cobalt Blue)</option>
-          <option value="mirror_block_red">Mirror Block (Crimson Red)</option>
-          <option value="mirror_block_black">Mirror Block (Obsidian Black)</option>
-        </select>
-        <button type="button" class="btn hidden" id="toggle-mb-sliders-btn" style="padding: 6px 8px; font-size: 0.82rem; flex-shrink: 0; white-space: nowrap;" onclick="toggleMirrorBlockSliders()">Sizes</button>
-      </div>
+      <select id="cube-style" onchange="onCubeStyleChange()">
+        <option value="stickers">Stickers (Black Borders)</option>
+        <option value="stickerless">Stickerless (Flush Tiles)</option>
+        <option value="mirror_block">Mirror Block (3D Bump)</option>
+      </select>
     `;
     group.parentNode.insertBefore(styleGroup, group);
+
+    const mbFinishGroup = document.createElement('div');
+    mbFinishGroup.className = 'control-group hidden';
+    mbFinishGroup.id = 'mb-finish-group';
+    mbFinishGroup.innerHTML = `
+      <label>Mirror Block Finish</label>
+      <div style="display: flex; gap: 6px; width: 100%; min-width: 0;">
+        <select id="mb-finish" style="flex:1; min-width:0;" onchange="onCubeStyleChange()">
+          <option value="silver">Shiny Mirror Silver</option>
+          <option value="gold">Metallic Gold</option>
+          <option value="purple">Metallic Purple</option>
+          <option value="green">Emerald Green</option>
+          <option value="pink">Rose Pink</option>
+          <option value="blue">Cobalt Blue</option>
+          <option value="red">Crimson Red</option>
+          <option value="black">Obsidian Black</option>
+          <option value="rubiks">Rubik's Colors (2→13)</option>
+        </select>
+        <button type="button" class="btn" id="toggle-mb-sliders-btn" style="padding: 6px 8px; font-size: 0.82rem; flex-shrink: 0; white-space: nowrap;" onclick="toggleMirrorBlockSliders()">Sizes</button>
+      </div>
+    `;
+    group.parentNode.insertBefore(mbFinishGroup, group);
   }
 
   if (!document.getElementById('mb-sliders-box')) {
@@ -457,9 +468,9 @@ function updateMirrorBlockControlsVisibility() {
   const display = document.getElementById('display-mode')?.value || '';
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const showMb = isFullCube && isMirrorBlockStyle();
-  const btn = document.getElementById('toggle-mb-sliders-btn');
+  const finishGrp = document.getElementById('mb-finish-group');
   const box = document.getElementById('mb-sliders-box');
-  if (btn) btn.classList.toggle('hidden', !showMb);
+  if (finishGrp) finishGrp.classList.toggle('hidden', !showMb);
   if (!showMb && box) box.classList.add('hidden');
 }
 
@@ -752,7 +763,15 @@ function loadSettings() {
     for (const id of SETTING_IDS) {
       if (id === 'front-prime') continue;
       const el = document.getElementById(id);
-      if (el && data[id] !== undefined) el.value = data[id];
+      if (el && data[id] !== undefined) {
+        if (id === 'cube-style' && String(data[id]).startsWith('mirror_block_')) {
+          el.value = 'mirror_block';
+          const finEl = document.getElementById('mb-finish');
+          if (finEl) finEl.value = String(data[id]).replace('mirror_block_', '');
+        } else {
+          el.value = data[id];
+        }
+      }
     }
     const pieceSel = document.getElementById('piece-filter');
     const pool = getPoolForPieceAndRules('both', factorFilterEnabled, factorRules);
