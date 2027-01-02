@@ -30,7 +30,7 @@ const SETTING_IDS = [
   'scramble-target', 'orientation-mode', 'random-orient-order', 'top-prime',
   'front-prime', 'fixed-view-angle', 'piece-filter', 'trace-corner-count', 'trace-edge-count', 'trace-any-count',
   'session-mode', 'deck-basis', 'show-counter', 'input-mode', 'voice-continuous',
-  'trace-len-min', 'trace-len-max', 'trace-active-only', 'trace-cue-highlight', 'trace-cue-text',
+  'trace-len-min', 'trace-len-max', 'trace-chunk-size', 'trace-active-only', 'trace-cue-highlight', 'trace-cue-text',
   'trace-review-flow', 'trace-turn-anim',
   'tm-start-mode', 'tm-exec-mode', 'tm-batch-style', 'tm-anim', 'tm-notation',
   'tm-show-scramble', 'tm-show-moves', 'tm-cross-color', 'tm-mark-cross', 'tm-mark-f2l'
@@ -179,6 +179,14 @@ function ensureDynamicUI() {
   }
 
   if (displayGroup && !document.getElementById('trace-settings-group')) {
+    const chunkOpts = [
+      `<option value="0" selected>No Spaces</option>`,
+      ...Array.from({ length: 12 }, (_, i) => {
+        const n = i + 1;
+        return `<option value="${n}">${n} turn${n === 1 ? '' : 's'} / chunk</option>`;
+      })
+    ].join('');
+
     const tGroup = document.createElement('div');
     tGroup.className = 'control-group hidden';
     tGroup.id = 'trace-settings-group';
@@ -192,6 +200,12 @@ function ensureDynamicUI() {
             <span style="color:var(--muted);">to</span>
             <input type="number" id="trace-len-max" min="1" max="99" value="4" style="width:100%; background:#18181b; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 8px;" onchange="onTraceLengthChange()" />
           </div>
+        </div>
+        <div class="control-group">
+          <label>Sequence Spacing</label>
+          <select id="trace-chunk-size" onchange="onTraceChunkSizeChange()">
+            ${chunkOpts}
+          </select>
         </div>
         <div class="control-group">
           <label>Turn Selection</label>
@@ -580,6 +594,13 @@ function onTraceLengthChange() {
   minEl.value = lo;
   maxEl.value = hi;
   onSettingsChange();
+}
+
+function onTraceChunkSizeChange() {
+  saveSettings();
+  if (typeof isTraceMode === 'function' && isTraceMode() && traceState.active) {
+    updatePromptLabel();
+  }
 }
 
 function onTraceCueChange() {
