@@ -1,4 +1,4 @@
-// 3D Canvas Rendering + Screen-Space Trackball + Edge/2-Finger/Right-Click Z-Roll + Tap Hit Testing
+// 3D Canvas Rendering + Mirror Block 3D Cuboids + Trackball + Tap Hit Testing
 const canvas = document.getElementById('cubeCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -157,6 +157,152 @@ function getMirroredQuad3D(s, pad = 0.04) {
   });
 }
 
+// ============================================================================
+// 3D Mirror Block Cuboid Geometry & Metallic / Rubik's Shading
+// ============================================================================
+const MIRROR_BLOCK_MATERIALS = {
+  mirror_block_silver: { rgb: [212, 220, 232], metallic: true },
+  mirror_block_gold:   { rgb: [232, 186, 62],  metallic: true },
+  mirror_block_purple: { rgb: [168, 85, 247],  metallic: true },
+  mirror_block_green:  { rgb: [34, 197, 94],   metallic: true },
+  mirror_block_pink:   { rgb: [244, 114, 182], metallic: true },
+  mirror_block_blue:   { rgb: [59, 130, 246],  metallic: true },
+  mirror_block_red:    { rgb: [239, 68, 68],   metallic: true },
+  mirror_block_black:  { rgb: [52, 56, 66],    metallic: true }
+};
+
+// Pre-group all 26 physical cubie slots by [px, py, pz]
+const PHYSICAL_CUBIES = (() => {
+  const map = new Map();
+  for (let idx = 0; idx < 54; idx++) {
+    const s = STICKERS[idx];
+    const key = `${s.pos[0]}_${s.pos[1]}_${s.pos[2]}`;
+    if (!map.has(key)) map.set(key, { pos: [...s.pos], slotsByFace: {} });
+    map.get(key).slotsByFace[s.faceIdx] = idx;
+  }
+  return [...map.values()];
+})();
+
+function getMirrorBlockBoundsForCubie(cubie) {
+  const dists = typeof getMirrorBlockDists === 'function'
+    ? getMirrorBlockDists()
+    : { 2: 0.62, 3: 0.76, 5: 0.90, 7: 1.04, 11: 1.18, 13: 1.32 };
+
+  const coreHalf = 0.31;
+  const gap = 0.014;
+  // Face indices: 0:+X(Red 3), 1:-X(Orange 11), 2:+Y(White 2), 3:-Y(Yellow 13), 4:+Z(Green 7), 5:-Z(Blue 5)
+  const axisPairs = [
+    { posFace: 0, negFace: 1, coord: cubie.pos[0] },
+    { posFace: 2, negFace: 3, coord: cubie.pos[1] },
+    { posFace: 4, negFace: 5, coord: cubie.pos[2] }
+  ];
+
+  const bounds = [];
+  for (const { posFace, negFace, coord } of axisPairs) {
+    if (coord === 0) {
+      bounds.push([-coreHalf + gap, coreHalf - gap]);
+    } else if (coord === 1) {
+      const slotIdx = cubie.slotsByFace[posFace];
+      const homeFace = slotIdx !== undefined ? currentColors[slotIdx] : posFace;
+      const outer = dists[FACES[homeFace].prime] || 1.0;
+      bounds.push([coreHalf + gap, outer - gap]);
+    } else {
+      const slotIdx = cubie.slotsByFace[negFace];
+      const homeFace = slotIdx !== undefined ? currentColors[slotIdx] : negFace;
+      const outer = dists[FACES[homeFace].prime] || 1.0;
+      bounds.push([-outer + gap, -coreHalf - gap]);
+    }
+  }
+  return bounds; // [[x0,x1], [y0,y1], [z0,z1]]
+}
+
+function shadeMirrorBlockRgb(baseRgb, worldNormal, isMetallic, isInnerWall) {
+  // Light source from upper-front-left in camera space
+  const lx = -0.45, ly = 0.68, lz = 0.58;
+  const dot = worldNormal[0] * lx + worldNormal[1] * ly + worldNormal[2] * lz;
+  let shade = 0.68 + 0.34 * Math.max(-0.5, dot);
+  if (isInnerWall) shade *= 0.62;
+  let spec = 0;
+  if (isMetallic && !isInnerWall && dot > 0.35) {
+    spec = Math.pow((dot - 0.35) / 0.65, 2.2) * 58;
+  }
+  const r = Math.min(255, Math.max(0, Math.round(baseRgb[0] * shade + spec)));
+  const g = Math.min(255, Math.max(0, Math.round(baseRgb[1] * shade + spec)));
+  const b = Math.min(255, Math.max(0, Math.round(baseRgb[2] * shade + spec)));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function buildMirrorBlockRenderQuads() {
+  const style = document.getElementById('cube-style')?.value || 'mirror_block_silver';
+  const isRubiks = style === 'mirror_block_rubiks';
+  const mat = MIRROR_BLOCK_MATERIALS[style] || MIRROR_BLOCK_MATERIALS.mirror_block_silver;
+  const anim = window.activeTurnAnim;
+  const turnFace = anim ? FACES[anim.faceIdx] : null;
+  const origin3D = transformPoint([0, 0, 0]);
+
+  const CUBOID_FACES = [
+    { fIdx: 0, normal: [ 1,  0,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1]] },
+    { fIdx: 1, normal: [-1,  0,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0]] },
+    { fIdx: 2, normal: [ 0,  1,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0]] },
+    { fIdx: 3, normal: [ 0, -1,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]] },
+    { fIdx: 4, normal: [ 0,  0,  1], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]] },
+    { fIdx: 5, normal: [ 0,  0, -1], verts: (x0,x1,y0,y1,z0,z1) => [[x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0]] }
+  ];
+
+  const quads = [];
+  for (const cubie of PHYSICAL_CUBIES) {
+    const [[x0, x1], [y0, y1], [z0, z1]] = getMirrorBlockBoundsForCubie(cubie);
+    const onAnimLayer = turnFace && (
+      cubie.pos[0] * turnFace.normal[0] +
+      cubie.pos[1] * turnFace.normal[1] +
+      cubie.pos[2] * turnFace.normal[2]
+    ) > 0.5;
+
+    for (const cf of CUBOID_FACES) {
+      let rawVerts = cf.verts(x0, x1, y0, y1, z0, z1);
+      let rawNormal = cf.normal;
+      if (onAnimLayer) {
+        rawVerts = rawVerts.map(pt => rotatePointByAngleCWOnFace(pt, turnFace, anim.angleCW));
+        rawNormal = rotatePointByAngleCWOnFace(rawNormal, turnFace, anim.angleCW);
+      }
+
+      const n3D = transformPoint(rawNormal);
+      const nz = n3D[2] - origin3D[2];
+      if (nz <= 0) continue; // Back-facing face of this individual cuboid
+
+      const q3D = rawVerts.map(transformPoint);
+      const avgZ = q3D.reduce((s, p) => s + p[2], 0) / 4;
+      const slotIdx = cubie.slotsByFace[cf.fIdx]; // undefined if this is an inner side wall!
+      const isInnerWall = slotIdx === undefined;
+
+      let baseRgb = mat.rgb;
+      if (isRubiks) {
+        if (!isInnerWall) {
+          const cFace = FACES[currentColors[slotIdx]];
+          baseRgb = cFace.rgb.split(',').map(v => parseInt(v.trim(), 10));
+        } else {
+          baseRgb = [36, 38, 44];
+        }
+      }
+
+      const worldNorm = [n3D[0] - origin3D[0], n3D[1] - origin3D[1], nz];
+      const fillStyle = shadeMirrorBlockRgb(baseRgb, worldNorm, mat.metallic && !isRubiks, isInnerWall);
+
+      quads.push({
+        q3D,
+        avgZ,
+        slotIdx: isInnerWall ? -1 : slotIdx,
+        isInnerWall,
+        fillStyle
+      });
+    }
+  }
+
+  // Painter's algorithm: back-to-front by average Z
+  quads.sort((a, b) => a.avgZ - b.avgZ);
+  return quads;
+}
+
 function drawStickerHighlight(q2D, isMirror = false, color = '#ffffff', badgeText = '') {
   ctx.lineWidth = isMirror ? 3.5 : 4;
   ctx.strokeStyle = '#18181b';
@@ -216,6 +362,8 @@ function getTraceSlotVisual(itemIdx, isReview) {
 }
 
 function getStickerHighlightInfo(slotIdx) {
+  if (slotIdx < 0) return { highlighted: false, badge: '', color: '#ffffff' };
+
   if (typeof isTurningMode === 'function' && isTurningMode()) {
     if (cachedSolvedMarkerSet && cachedSolvedMarkerSet.has(slotIdx)) {
       return { highlighted: true, badge: '✓', color: '#22c55e' };
@@ -278,6 +426,7 @@ function hitTestStickerAtCanvasPos(cx, cy) {
   const display = document.getElementById('display-mode').value;
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
+  const useMirrorBlocks = isFullCube && typeof isMirrorBlockStyle === 'function' && isMirrorBlockStyle();
   const origin3D = transformPoint([0, 0, 0]);
 
   const faceFacing = FACES.map(f => {
@@ -286,18 +435,36 @@ function hitTestStickerAtCanvasPos(cx, cy) {
   });
 
   const hits = [];
-  for (let idx = 0; idx < 54; idx++) {
-    const s = STICKERS[idx];
-    if (s.type === 'center') continue;
 
-    if (faceFacing[s.faceIdx]) {
-      const q3D = getStickerQuad3D(s, 0.01).map(transformPoint);
-      const avgZ = q3D.reduce((sum, p) => sum + p[2], 0) / 4;
-      const q2D = q3D.map(v => project(v, useMirrors));
+  if (useMirrorBlocks) {
+    const mbQuads = buildMirrorBlockRenderQuads();
+    for (const mq of mbQuads) {
+      if (mq.slotIdx < 0 || STICKERS[mq.slotIdx].type === 'center') continue;
+      const q2D = mq.q3D.map(v => project(v, useMirrors));
       if (pointInQuad(cx, cy, q2D)) {
-        hits.push({ idx, avgZ: avgZ + 10 });
+        hits.push({ idx: mq.slotIdx, avgZ: mq.avgZ + 10 });
       }
-    } else if (useMirrors) {
+    }
+  } else {
+    for (let idx = 0; idx < 54; idx++) {
+      const s = STICKERS[idx];
+      if (s.type === 'center') continue;
+
+      if (faceFacing[s.faceIdx]) {
+        const q3D = getStickerQuad3D(s, 0.01).map(transformPoint);
+        const avgZ = q3D.reduce((sum, p) => sum + p[2], 0) / 4;
+        const q2D = q3D.map(v => project(v, useMirrors));
+        if (pointInQuad(cx, cy, q2D)) {
+          hits.push({ idx, avgZ: avgZ + 10 });
+        }
+      }
+    }
+  }
+
+  if (useMirrors) {
+    for (let idx = 0; idx < 54; idx++) {
+      const s = STICKERS[idx];
+      if (s.type === 'center' || faceFacing[s.faceIdx]) continue;
       const mq3D = getMirroredQuad3D(s, 0.01).map(transformPoint);
       const avgZ = mq3D.reduce((sum, p) => sum + p[2], 0) / 4;
       const mq2D = mq3D.map(v => project(v, true));
@@ -338,7 +505,9 @@ function draw() {
 
   const display = document.getElementById('display-mode').value;
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
-  const isStickerless = isFullCube && document.getElementById('cube-style')?.value === 'stickerless';
+  const styleVal = document.getElementById('cube-style')?.value || 'stickers';
+  const isStickerless = isFullCube && styleVal === 'stickerless';
+  const useMirrorBlocks = isFullCube && typeof isMirrorBlockStyle === 'function' && isMirrorBlockStyle();
   const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
   const anim = window.activeTurnAnim;
 
@@ -409,113 +578,140 @@ function draw() {
     }
   }
 
-  if (!isFullCube) {
-    for (const [a, b] of EDGES) {
-      if ((tVerts[a][2] + tVerts[b][2]) / 2 < 0) {
-        ctx.beginPath();
-        ctx.setLineDash([5, 5]);
-        ctx.moveTo(pVerts[a].x, pVerts[a].y);
-        ctx.lineTo(pVerts[b].x, pVerts[b].y);
-        ctx.strokeStyle = 'rgba(244, 244, 245, 0.26)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-    }
-    ctx.setLineDash([]);
-  }
-
-  const fullPad = isStickerless ? 0.008 : 0.035;
-  const items = STICKERS.map((s, idx) => {
-    const quad3D = getStickerQuad3D(s, isFullCube ? fullPad : 0.055).map(transformPoint);
-    const avgZ = quad3D.reduce((sum, p) => sum + p[2], 0) / 4;
-    let dotFront = faceFacing[s.faceIdx];
-    if (anim && isStickerOnAnimLayer(s, anim)) {
-      const rotNorm = rotatePointByAngleCWOnFace(FACES[s.faceIdx].normal, FACES[anim.faceIdx], anim.angleCW);
-      const n3D = transformPoint(rotNorm);
-      dotFront = (n3D[2] - origin3D[2]) > 0;
-    }
-    return { s, idx, quad3D, avgZ, dotFront };
-  }).sort((a, b) => a.avgZ - b.avgZ);
-
-  for (const item of items) {
-    const { s, idx, quad3D, dotFront } = item;
-    const hl = getStickerHighlightInfo(idx);
-    const isWrong = idx === wrongTapSlotIdx;
-    const isCenterVisible = s.type === 'center' && visibleCenters.includes(s.faceIdx);
-
-    if (isFullCube) {
-      if (!dotFront) continue;
-      const q2D = quad3D.map(v => project(v, useMirrors));
-      const colorFace = FACES[currentColors[idx]];
+  if (useMirrorBlocks) {
+    const mbQuads = buildMirrorBlockRenderQuads();
+    for (const mq of mbQuads) {
+      const q2D = mq.q3D.map(v => project(v, useMirrors));
+      const hl = getStickerHighlightInfo(mq.slotIdx);
+      const isWrong = mq.slotIdx !== -1 && mq.slotIdx === wrongTapSlotIdx;
 
       ctx.beginPath();
       ctx.moveTo(q2D[0].x, q2D[0].y);
       for (let i = 1; i < 4; i++) ctx.lineTo(q2D[i].x, q2D[i].y);
       ctx.closePath();
 
-      ctx.fillStyle = `rgb(${colorFace.rgb})`;
+      ctx.fillStyle = mq.fillStyle;
       ctx.fill();
 
-      if (isWrong) drawStickerHighlight(q2D, false, '#ef4444');
-      else if (hl.highlighted) drawStickerHighlight(q2D, false, hl.color, hl.badge);
-      else if (isStickerless) {
-        ctx.lineWidth = 0.8;
-        ctx.strokeStyle = `rgb(${colorFace.rgb})`;
-        ctx.stroke();
+      if (isWrong) {
+        drawStickerHighlight(q2D, false, '#ef4444');
+      } else if (hl.highlighted) {
+        drawStickerHighlight(q2D, false, hl.color, hl.badge);
       } else {
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = '#09090b';
+        ctx.lineWidth = mq.isInnerWall ? 1.0 : 1.5;
+        ctx.strokeStyle = 'rgba(9, 9, 11, 0.85)';
         ctx.stroke();
-      }
-    } else {
-      if (!isCenterVisible && !hl.highlighted && !isWrong) continue;
-      const q2D = quad3D.map(v => project(v, false));
-
-      ctx.beginPath();
-      ctx.moveTo(q2D[0].x, q2D[0].y);
-      for (let i = 1; i < 4; i++) ctx.lineTo(q2D[i].x, q2D[i].y);
-      ctx.closePath();
-
-      if (isCenterVisible) {
-        const cFace = FACES[s.faceIdx];
-        ctx.fillStyle = `rgba(${cFace.rgb}, ${dotFront ? 0.92 : 0.72})`;
-        ctx.fill();
-        ctx.lineWidth = dotFront ? 1.8 : 1.2;
-        ctx.strokeStyle = dotFront ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.4)';
-        ctx.stroke();
-      } else if (hl.highlighted || isWrong) {
-        const strokeCol = isWrong ? '#ef4444' : hl.color;
-        ctx.fillStyle = isWrong
-          ? 'rgba(239, 68, 68, 0.35)'
-          : `rgba(161, 161, 170, ${dotFront ? 0.42 : 0.3})`;
-        ctx.fill();
-        ctx.save();
-        ctx.setLineDash([4, 3]);
-        ctx.lineWidth = dotFront ? 2.5 : 2;
-        ctx.strokeStyle = strokeCol;
-        ctx.stroke();
-        ctx.restore();
-
-        const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
-        const cy = q2D.reduce((sum, p) => sum + p.y, 0) / 4;
-        ctx.fillStyle = strokeCol;
-        ctx.font = `bold ${dotFront ? 15 : 13}px system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(isWrong ? '✕' : (hl.badge || '?'), cx, cy);
       }
     }
-  }
+  } else {
+    if (!isFullCube) {
+      for (const [a, b] of EDGES) {
+        if ((tVerts[a][2] + tVerts[b][2]) / 2 < 0) {
+          ctx.beginPath();
+          ctx.setLineDash([5, 5]);
+          ctx.moveTo(pVerts[a].x, pVerts[a].y);
+          ctx.lineTo(pVerts[b].x, pVerts[b].y);
+          ctx.strokeStyle = 'rgba(244, 244, 245, 0.26)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+    }
 
-  if (!isFullCube) {
-    for (const [a, b] of EDGES) {
-      if ((tVerts[a][2] + tVerts[b][2]) / 2 >= 0) {
+    const fullPad = isStickerless ? 0.008 : 0.035;
+    const items = STICKERS.map((s, idx) => {
+      const quad3D = getStickerQuad3D(s, isFullCube ? fullPad : 0.055).map(transformPoint);
+      const avgZ = quad3D.reduce((sum, p) => sum + p[2], 0) / 4;
+      let dotFront = faceFacing[s.faceIdx];
+      if (anim && isStickerOnAnimLayer(s, anim)) {
+        const rotNorm = rotatePointByAngleCWOnFace(FACES[s.faceIdx].normal, FACES[anim.faceIdx], anim.angleCW);
+        const n3D = transformPoint(rotNorm);
+        dotFront = (n3D[2] - origin3D[2]) > 0;
+      }
+      return { s, idx, quad3D, avgZ, dotFront };
+    }).sort((a, b) => a.avgZ - b.avgZ);
+
+    for (const item of items) {
+      const { s, idx, quad3D, dotFront } = item;
+      const hl = getStickerHighlightInfo(idx);
+      const isWrong = idx === wrongTapSlotIdx;
+      const isCenterVisible = s.type === 'center' && visibleCenters.includes(s.faceIdx);
+
+      if (isFullCube) {
+        if (!dotFront) continue;
+        const q2D = quad3D.map(v => project(v, useMirrors));
+        const colorFace = FACES[currentColors[idx]];
+
         ctx.beginPath();
-        ctx.moveTo(pVerts[a].x, pVerts[a].y);
-        ctx.lineTo(pVerts[b].x, pVerts[b].y);
-        ctx.strokeStyle = 'rgba(244, 244, 245, 0.75)';
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        ctx.moveTo(q2D[0].x, q2D[0].y);
+        for (let i = 1; i < 4; i++) ctx.lineTo(q2D[i].x, q2D[i].y);
+        ctx.closePath();
+
+        ctx.fillStyle = `rgb(${colorFace.rgb})`;
+        ctx.fill();
+
+        if (isWrong) drawStickerHighlight(q2D, false, '#ef4444');
+        else if (hl.highlighted) drawStickerHighlight(q2D, false, hl.color, hl.badge);
+        else if (isStickerless) {
+          ctx.lineWidth = 0.8;
+          ctx.strokeStyle = `rgb(${colorFace.rgb})`;
+          ctx.stroke();
+        } else {
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = '#09090b';
+          ctx.stroke();
+        }
+      } else {
+        if (!isCenterVisible && !hl.highlighted && !isWrong) continue;
+        const q2D = quad3D.map(v => project(v, false));
+
+        ctx.beginPath();
+        ctx.moveTo(q2D[0].x, q2D[0].y);
+        for (let i = 1; i < 4; i++) ctx.lineTo(q2D[i].x, q2D[i].y);
+        ctx.closePath();
+
+        if (isCenterVisible) {
+          const cFace = FACES[s.faceIdx];
+          ctx.fillStyle = `rgba(${cFace.rgb}, ${dotFront ? 0.92 : 0.72})`;
+          ctx.fill();
+          ctx.lineWidth = dotFront ? 1.8 : 1.2;
+          ctx.strokeStyle = dotFront ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.4)';
+          ctx.stroke();
+        } else if (hl.highlighted || isWrong) {
+          const strokeCol = isWrong ? '#ef4444' : hl.color;
+          ctx.fillStyle = isWrong
+            ? 'rgba(239, 68, 68, 0.35)'
+            : `rgba(161, 161, 170, ${dotFront ? 0.42 : 0.3})`;
+          ctx.fill();
+          ctx.save();
+          ctx.setLineDash([4, 3]);
+          ctx.lineWidth = dotFront ? 2.5 : 2;
+          ctx.strokeStyle = strokeCol;
+          ctx.stroke();
+          ctx.restore();
+
+          const cx = q2D.reduce((sum, p) => sum + p.x, 0) / 4;
+          const cy = q2D.reduce((sum, p) => sum + p.y, 0) / 4;
+          ctx.fillStyle = strokeCol;
+          ctx.font = `bold ${dotFront ? 15 : 13}px system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(isWrong ? '✕' : (hl.badge || '?'), cx, cy);
+        }
+      }
+    }
+
+    if (!isFullCube) {
+      for (const [a, b] of EDGES) {
+        if ((tVerts[a][2] + tVerts[b][2]) / 2 >= 0) {
+          ctx.beginPath();
+          ctx.moveTo(pVerts[a].x, pVerts[a].y);
+          ctx.lineTo(pVerts[b].x, pVerts[b].y);
+          ctx.strokeStyle = 'rgba(244, 244, 245, 0.75)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
       }
     }
   }
