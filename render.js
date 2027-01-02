@@ -1,4 +1,4 @@
-// 3D Canvas Rendering + Mirror Block 3D Cuboids + Trackball + Tap Hit Testing
+// 3D Canvas Rendering + Mirror Block 3D Cuboids + 3D Mirror Reflections + Trackball + Tap Hit Testing
 const canvas = document.getElementById('cubeCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -187,6 +187,15 @@ const PHYSICAL_CUBIES = (() => {
   return [...map.values()];
 })();
 
+const CUBOID_FACES_DEF = [
+  { fIdx: 0, normal: [ 1,  0,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1]] },
+  { fIdx: 1, normal: [-1,  0,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0]] },
+  { fIdx: 2, normal: [ 0,  1,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0]] },
+  { fIdx: 3, normal: [ 0, -1,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]] },
+  { fIdx: 4, normal: [ 0,  0,  1], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]] },
+  { fIdx: 5, normal: [ 0,  0, -1], verts: (x0,x1,y0,y1,z0,z1) => [[x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0]] }
+];
+
 function getMirrorBlockBoundsForCubie(cubie) {
   const dists = typeof getMirrorBlockDists === 'function'
     ? getMirrorBlockDists()
@@ -194,7 +203,6 @@ function getMirrorBlockBoundsForCubie(cubie) {
 
   const coreHalf = 0.31;
   const gap = 0.014;
-  // Face indices: 0:+X(Red 3), 1:-X(Orange 11), 2:+Y(White 2), 3:-Y(Yellow 13), 4:+Z(Green 7), 5:-Z(Blue 5)
   const axisPairs = [
     { posFace: 0, negFace: 1, coord: cubie.pos[0] },
     { posFace: 2, negFace: 3, coord: cubie.pos[1] },
@@ -220,7 +228,7 @@ function getMirrorBlockBoundsForCubie(cubie) {
   return bounds;
 }
 
-function shadeMirrorBlockRgb(baseRgb, worldNormal, isMetallic, isInnerWall) {
+function shadeMirrorBlockRgb(baseRgb, worldNormal, isMetallic, isInnerWall, alpha = 1.0) {
   const lx = -0.45, ly = 0.68, lz = 0.58;
   const dot = worldNormal[0] * lx + worldNormal[1] * ly + worldNormal[2] * lz;
   let shade = 0.68 + 0.34 * Math.max(-0.5, dot);
@@ -232,7 +240,7 @@ function shadeMirrorBlockRgb(baseRgb, worldNormal, isMetallic, isInnerWall) {
   const r = Math.min(255, Math.max(0, Math.round(baseRgb[0] * shade + spec)));
   const g = Math.min(255, Math.max(0, Math.round(baseRgb[1] * shade + spec)));
   const b = Math.min(255, Math.max(0, Math.round(baseRgb[2] * shade + spec)));
-  return `rgb(${r}, ${g}, ${b})`;
+  return alpha < 1 ? `rgba(${r}, ${g}, ${b}, ${alpha})` : `rgb(${r}, ${g}, ${b})`;
 }
 
 function buildMirrorBlockRenderQuads() {
@@ -243,15 +251,6 @@ function buildMirrorBlockRenderQuads() {
   const turnFace = anim ? FACES[anim.faceIdx] : null;
   const origin3D = transformPoint([0, 0, 0]);
 
-  const CUBOID_FACES = [
-    { fIdx: 0, normal: [ 1,  0,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1]] },
-    { fIdx: 1, normal: [-1,  0,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0]] },
-    { fIdx: 2, normal: [ 0,  1,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0]] },
-    { fIdx: 3, normal: [ 0, -1,  0], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]] },
-    { fIdx: 4, normal: [ 0,  0,  1], verts: (x0,x1,y0,y1,z0,z1) => [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]] },
-    { fIdx: 5, normal: [ 0,  0, -1], verts: (x0,x1,y0,y1,z0,z1) => [[x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0]] }
-  ];
-
   const quads = [];
   for (const cubie of PHYSICAL_CUBIES) {
     const [[x0, x1], [y0, y1], [z0, z1]] = getMirrorBlockBoundsForCubie(cubie);
@@ -261,7 +260,7 @@ function buildMirrorBlockRenderQuads() {
       cubie.pos[2] * turnFace.normal[2]
     ) > 0.5;
 
-    for (const cf of CUBOID_FACES) {
+    for (const cf of CUBOID_FACES_DEF) {
       let rawVerts = cf.verts(x0, x1, y0, y1, z0, z1);
       let rawNormal = cf.normal;
       if (onAnimLayer) {
@@ -289,12 +288,103 @@ function buildMirrorBlockRenderQuads() {
       }
 
       const worldNorm = [n3D[0] - origin3D[0], n3D[1] - origin3D[1], nz];
-      const fillStyle = shadeMirrorBlockRgb(baseRgb, worldNorm, mat.metallic && !isRubiks, isInnerWall);
+      const fillStyle = shadeMirrorBlockRgb(baseRgb, worldNorm, mat.metallic && !isRubiks, isInnerWall, 1.0);
 
       quads.push({
         q3D,
         avgZ,
         slotIdx: isInnerWall ? -1 : slotIdx,
+        isInnerWall,
+        fillStyle
+      });
+    }
+  }
+
+  quads.sort((a, b) => a.avgZ - b.avgZ);
+  return quads;
+}
+
+// Build true 3D reflected Mirror Block cuboids for a back-facing mirror plate `mirrorFaceIdx`
+function buildReflectedMirrorBlockQuadsForFace(mirrorFaceIdx) {
+  const finish = document.getElementById('mb-finish')?.value || 'silver';
+  const isRubiks = finish === 'rubiks';
+  const mat = MIRROR_BLOCK_MATERIALS[finish] || MIRROR_BLOCK_MATERIALS.silver;
+  const { scale, dist } = getMirrorParams();
+  const face = FACES[mirrorFaceIdx];
+  const n = face.normal;
+  const origin3D = transformPoint([0, 0, 0]);
+  const mirrorCenter = [n[0] * dist, n[1] * dist, n[2] * dist];
+
+  // Reflect point `p` across the back face plane (n·p = 1) into the mirror plate at `n * dist`,
+  // preserving true 3D height protrusion along `n` so tall blocks stick out and short ones recess!
+  function reflectPointIntoMirror(p) {
+    const heightAboveBase = (p[0] * n[0] + p[1] * n[1] + p[2] * n[2]) - 1.0;
+    const baseOnFace = [p[0] - heightAboveBase * n[0], p[1] - heightAboveBase * n[1], p[2] - heightAboveBase * n[2]];
+    const rel = [baseOnFace[0] - n[0], baseOnFace[1] - n[1], baseOnFace[2] - n[2]];
+    const reflHeight = -heightAboveBase * scale;
+    return [
+      mirrorCenter[0] + rel[0] * scale + n[0] * reflHeight,
+      mirrorCenter[1] + rel[1] * scale + n[1] * reflHeight,
+      mirrorCenter[2] + rel[2] * scale + n[2] * reflHeight
+    ];
+  }
+
+  function reflectNormalIntoMirror(norm) {
+    const dotN = norm[0] * n[0] + norm[1] * n[1] + norm[2] * n[2];
+    return [
+      norm[0] - 2 * dotN * n[0],
+      norm[1] - 2 * dotN * n[1],
+      norm[2] - 2 * dotN * n[2]
+    ];
+  }
+
+  const quads = [];
+  for (const cubie of PHYSICAL_CUBIES) {
+    // Only reflect the 9 cubies on this back layer
+    const onBackLayer = (
+      cubie.pos[0] * n[0] +
+      cubie.pos[1] * n[1] +
+      cubie.pos[2] * n[2]
+    ) > 0.5;
+    if (!onBackLayer) continue;
+
+    const [[x0, x1], [y0, y1], [z0, z1]] = getMirrorBlockBoundsForCubie(cubie);
+
+    for (const cf of CUBOID_FACES_DEF) {
+      // Skip the inward-facing core bottom face of the cubie
+      const faceDotMirror = cf.normal[0] * n[0] + cf.normal[1] * n[1] + cf.normal[2] * n[2];
+      if (faceDotMirror < -0.5) continue;
+
+      const reflNorm = reflectNormalIntoMirror(cf.normal);
+      const n3D = transformPoint(reflNorm);
+      const nz = n3D[2] - origin3D[2];
+      if (nz <= 0) continue; // Culled relative to camera view of the mirror
+
+      const rawVerts = cf.verts(x0, x1, y0, y1, z0, z1).map(reflectPointIntoMirror);
+      const q3D = rawVerts.map(transformPoint);
+      const avgZ = q3D.reduce((s, p) => s + p[2], 0) / 4;
+
+      const slotIdx = cubie.slotsByFace[cf.fIdx];
+      const isInnerWall = slotIdx === undefined;
+      const isMainBackFace = faceDotMirror > 0.5;
+
+      let baseRgb = mat.rgb;
+      if (isRubiks) {
+        if (!isInnerWall) {
+          const cFace = FACES[currentColors[slotIdx]];
+          baseRgb = cFace.rgb.split(',').map(v => parseInt(v.trim(), 10));
+        } else {
+          baseRgb = [36, 38, 44];
+        }
+      }
+
+      const worldNorm = [n3D[0] - origin3D[0], n3D[1] - origin3D[1], nz];
+      const fillStyle = shadeMirrorBlockRgb(baseRgb, worldNorm, mat.metallic && !isRubiks, isInnerWall, 0.86);
+
+      quads.push({
+        q3D,
+        avgZ,
+        slotIdx: isMainBackFace && !isInnerWall ? slotIdx : -1,
         isInnerWall,
         fillStyle
       });
@@ -426,7 +516,8 @@ function pointInQuad(px, py, quad) {
 function hitTestStickerAtCanvasPos(cx, cy) {
   const display = document.getElementById('display-mode').value;
   const isFullCube = display === 'full_solved' || display === 'full_scrambled';
-  const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
+  const mirrorVal = document.getElementById('mirror-mode')?.value || 'none';
+  const useMirrors = isFullCube && (mirrorVal === 'mirrors' || mirrorVal === 'mirrors_colors');
   const useMirrorBlocks = isFullCube && checkRenderMirrorBlockActive();
   const origin3D = transformPoint([0, 0, 0]);
 
@@ -463,14 +554,28 @@ function hitTestStickerAtCanvasPos(cx, cy) {
   }
 
   if (useMirrors) {
-    for (let idx = 0; idx < 54; idx++) {
-      const s = STICKERS[idx];
-      if (s.type === 'center' || faceFacing[s.faceIdx]) continue;
-      const mq3D = getMirroredQuad3D(s, 0.01).map(transformPoint);
-      const avgZ = mq3D.reduce((sum, p) => sum + p[2], 0) / 4;
-      const mq2D = mq3D.map(v => project(v, true));
-      if (pointInQuad(cx, cy, mq2D)) {
-        hits.push({ idx, avgZ });
+    if (useMirrorBlocks && mirrorVal === 'mirrors') {
+      for (let f = 0; f < 6; f++) {
+        if (faceFacing[f]) continue;
+        const reflQuads = buildReflectedMirrorBlockQuadsForFace(f);
+        for (const rq of reflQuads) {
+          if (rq.slotIdx < 0 || STICKERS[rq.slotIdx].type === 'center') continue;
+          const q2D = rq.q3D.map(v => project(v, true));
+          if (pointInQuad(cx, cy, q2D)) {
+            hits.push({ idx: rq.slotIdx, avgZ: rq.avgZ });
+          }
+        }
+      }
+    } else {
+      for (let idx = 0; idx < 54; idx++) {
+        const s = STICKERS[idx];
+        if (s.type === 'center' || faceFacing[s.faceIdx]) continue;
+        const mq3D = getMirroredQuad3D(s, 0.01).map(transformPoint);
+        const avgZ = mq3D.reduce((sum, p) => sum + p[2], 0) / 4;
+        const mq2D = mq3D.map(v => project(v, true));
+        if (pointInQuad(cx, cy, mq2D)) {
+          hits.push({ idx, avgZ });
+        }
       }
     }
   }
@@ -509,7 +614,8 @@ function draw() {
   const styleVal = document.getElementById('cube-style')?.value || 'stickers';
   const isStickerless = isFullCube && styleVal === 'stickerless';
   const useMirrorBlocks = isFullCube && checkRenderMirrorBlockActive();
-  const useMirrors = isFullCube && document.getElementById('mirror-mode').value === 'mirrors';
+  const mirrorVal = document.getElementById('mirror-mode')?.value || 'none';
+  const useMirrors = isFullCube && (mirrorVal === 'mirrors' || mirrorVal === 'mirrors_colors');
   const anim = window.activeTurnAnim;
 
   const tVerts = BASE_VERTS.map(transformPoint);
@@ -546,34 +652,61 @@ function draw() {
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
-      for (let idx = 0; idx < 54; idx++) {
-        const s = STICKERS[idx];
-        if (s.faceIdx !== f) continue;
+      if (useMirrorBlocks && mirrorVal === 'mirrors') {
+        const reflQuads = buildReflectedMirrorBlockQuadsForFace(f);
+        for (const rq of reflQuads) {
+          const q2D = rq.q3D.map(v => project(v, true));
+          const hl = getStickerHighlightInfo(rq.slotIdx);
+          const isWrong = rq.slotIdx !== -1 && rq.slotIdx === wrongTapSlotIdx;
 
-        const mirrorPad = isStickerless ? 0.008 : 0.04;
-        const mq2D = getMirroredQuad3D(s, mirrorPad).map(transformPoint).map(v => project(v, true));
-        const cFace = FACES[currentColors[idx]];
-        const hl = getStickerHighlightInfo(idx);
-        const isWrong = idx === wrongTapSlotIdx;
+          ctx.beginPath();
+          ctx.moveTo(q2D[0].x, q2D[0].y);
+          for (let i = 1; i < 4; i++) ctx.lineTo(q2D[i].x, q2D[i].y);
+          ctx.closePath();
 
-        ctx.beginPath();
-        ctx.moveTo(mq2D[0].x, mq2D[0].y);
-        for (let i = 1; i < 4; i++) ctx.lineTo(mq2D[i].x, mq2D[i].y);
-        ctx.closePath();
+          ctx.fillStyle = rq.fillStyle;
+          ctx.fill();
 
-        ctx.fillStyle = `rgba(${cFace.rgb}, ${(hl.highlighted || isWrong) ? 0.78 : 0.42})`;
-        ctx.fill();
+          if (isWrong) {
+            drawStickerHighlight(q2D, true, '#ef4444');
+          } else if (hl.highlighted) {
+            drawStickerHighlight(q2D, true, hl.color, hl.badge);
+          } else {
+            ctx.lineWidth = rq.isInnerWall ? 0.8 : 1.1;
+            ctx.strokeStyle = 'rgba(9, 9, 11, 0.72)';
+            ctx.stroke();
+          }
+        }
+      } else {
+        for (let idx = 0; idx < 54; idx++) {
+          const s = STICKERS[idx];
+          if (s.faceIdx !== f) continue;
 
-        if (isWrong) drawStickerHighlight(mq2D, true, '#ef4444');
-        else if (hl.highlighted) drawStickerHighlight(mq2D, true, hl.color, hl.badge);
-        else if (isStickerless) {
-          ctx.lineWidth = 0.6;
-          ctx.strokeStyle = `rgba(${cFace.rgb}, 0.42)`;
-          ctx.stroke();
-        } else {
-          ctx.lineWidth = 1.2;
-          ctx.strokeStyle = 'rgba(9, 9, 11, 0.55)';
-          ctx.stroke();
+          const mirrorPad = isStickerless ? 0.008 : 0.04;
+          const mq2D = getMirroredQuad3D(s, mirrorPad).map(transformPoint).map(v => project(v, true));
+          const cFace = FACES[currentColors[idx]];
+          const hl = getStickerHighlightInfo(idx);
+          const isWrong = idx === wrongTapSlotIdx;
+
+          ctx.beginPath();
+          ctx.moveTo(mq2D[0].x, mq2D[0].y);
+          for (let i = 1; i < 4; i++) ctx.lineTo(mq2D[i].x, mq2D[i].y);
+          ctx.closePath();
+
+          ctx.fillStyle = `rgba(${cFace.rgb}, ${(hl.highlighted || isWrong) ? 0.78 : 0.42})`;
+          ctx.fill();
+
+          if (isWrong) drawStickerHighlight(mq2D, true, '#ef4444');
+          else if (hl.highlighted) drawStickerHighlight(mq2D, true, hl.color, hl.badge);
+          else if (isStickerless) {
+            ctx.lineWidth = 0.6;
+            ctx.strokeStyle = `rgba(${cFace.rgb}, 0.42)`;
+            ctx.stroke();
+          } else {
+            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = 'rgba(9, 9, 11, 0.55)';
+            ctx.stroke();
+          }
         }
       }
     }
