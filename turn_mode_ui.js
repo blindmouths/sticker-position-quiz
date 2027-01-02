@@ -139,7 +139,7 @@ function ensureTurningModeUI() {
 
       <div style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:var(--muted);">
         <span style="white-space:nowrap;">Mic Gate:</span>
-        <input type="range" id="tm-mic-gate" min="0.015" max="0.16" step="0.005" value="0.032" style="flex:1;" />
+        <input type="range" id="tm-mic-gate" min="0.02" max="0.16" step="0.005" value="0.036" style="flex:1;" />
         <div style="width:65px; height:6px; background:#27272a; border-radius:3px; overflow:hidden;">
           <div id="tm-vu-bar" style="width:0%; height:100%; background:#22c55e; transition:width 0.04s;"></div>
         </div>
@@ -472,9 +472,9 @@ async function toggleCtcPromptRecording() {
 async function startCtcMicEngine(mode) {
   const fb = document.getElementById('tm-feedback');
   try {
-    // Disable browser noiseSuppression & autoGainControl so soft /l/ syllables (La, Lu, Li) aren't muted
+    // Keep noiseSuppression & autoGainControl true so live audio matches the 200 training recordings
     ctcMicStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false, channelCount: 1 }
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
     });
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     ctcAudioCtx = new AudioCtx();
@@ -487,7 +487,7 @@ async function startCtcMicEngine(mode) {
     let inSpeech = false;
     let silenceMs = 0;
     let voicedMs = 0;
-    let noiseFloor = 0.01;
+    let noiseFloor = 0.014;
     let calibBlocks = 8;
     const endSilenceThresholdMs = mode === 'live' ? 430 : 320;
 
@@ -501,13 +501,13 @@ async function startCtcMicEngine(mode) {
       const rms = Math.sqrt(sumSq / input.length);
 
       const gateSlider = document.getElementById('tm-mic-gate');
-      const minGate = gateSlider ? parseFloat(gateSlider.value) : 0.032;
-      const startThresh = Math.max(minGate, noiseFloor * 2.3);
+      const minGate = gateSlider ? parseFloat(gateSlider.value) : 0.036;
+      const startThresh = Math.max(minGate, noiseFloor * 2.4);
       const stopThresh = startThresh * 0.58;
 
       const vu = document.getElementById('tm-vu-bar');
       if (vu) {
-        vu.style.width = `${Math.min(100, Math.round(rms * 520))}%`;
+        vu.style.width = `${Math.min(100, Math.round(rms * 420))}%`;
         vu.style.background = rms > startThresh ? '#22c55e' : '#52525b';
       }
 
@@ -519,7 +519,7 @@ async function startCtcMicEngine(mode) {
 
       const copy = new Float32Array(input);
       if (!inSpeech) {
-        if (rms < startThresh * 0.6) noiseFloor = Math.max(0.005, noiseFloor * 0.96 + rms * 0.04);
+        if (rms < startThresh * 0.6) noiseFloor = Math.max(0.007, noiseFloor * 0.96 + rms * 0.04);
         preRoll.push(copy);
         if (preRoll.length > 8) preRoll.shift();
 
