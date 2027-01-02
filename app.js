@@ -713,12 +713,26 @@ function formatPromptValue(ans) {
   return fmt === 'number' ? String(ans.number) : ans.word;
 }
 
+function formatTraceSequenceHtml(sequence) {
+  const chunkSize = Math.max(0, parseInt(document.getElementById('trace-chunk-size')?.value, 10) || 0);
+  const syllables = sequence.map(m => m.syllable);
+  if (chunkSize === 0) {
+    // Wrap each syllable in an inline-block span so long unspaced sequences wrap cleanly at syllable boundaries
+    return syllables.map(syl => `<span style="display:inline-block;">${syl}</span>`).join('');
+  }
+  const chunks = [];
+  for (let i = 0; i < syllables.length; i += chunkSize) {
+    chunks.push(syllables.slice(i, i + chunkSize).join(''));
+  }
+  return chunks.map(c => `<span style="display:inline-block;">${c}</span>`).join(' ');
+}
+
 function updatePromptLabel() {
   const labelEl = document.getElementById('prompt-label');
   if (requiredAnswers.length === 0) return;
 
   if (isTraceMode() && traceState.active) {
-    const seqStr = traceState.sequence.map(m => m.syllable).join('');
+    const seqHtml = formatTraceSequenceHtml(traceState.sequence);
     const startCue = getTraceCueSummaryForStep(0);
     const eligible = getEligibleAnswers();
     const nextHint = eligible.map(a => a.kind).join(' or ');
@@ -726,7 +740,7 @@ function updatePromptLabel() {
 
     labelEl.innerHTML = `
       ${startCue ? `<div style="font-size:0.84rem; color:var(--muted); margin-bottom:2px; line-height:1.35;">Start: <strong style="color:var(--text);">${startCue}</strong></div>` : ''}
-      <div style="font-size:1.3rem; font-weight:800; letter-spacing:0.06em; color:var(--accent); margin:2px 0;">${seqStr}</div>
+      <div style="font-size:1.3rem; font-weight:800; letter-spacing:0.06em; color:var(--accent); margin:2px auto; max-width:100%; line-height:1.4; word-spacing:0.22em;">${seqHtml}</div>
       <div style="font-size:0.82rem; color:var(--muted);">Next: <strong>${nextHint}</strong>${remTag}</div>
     `;
     return;
