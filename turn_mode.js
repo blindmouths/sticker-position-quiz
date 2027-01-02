@@ -96,6 +96,7 @@ const CTC_ONNX_STORE = 'models';
 
 let ortSession = null;
 let ortLoadPromise = null;
+let lastCtcDebugText = '';
 
 function loadScriptOnceForOrt(src) {
   return new Promise((resolve, reject) => {
@@ -256,7 +257,10 @@ function preprocessAudioForCtcOnnx(audio16k) {
 async function runCtcOnnxInference(audio16k) {
   const sess = await ensureCtcOnnxReady();
   const norm = preprocessAudioForCtcOnnx(audio16k);
-  if (!norm) return [];
+  if (!norm) {
+    lastCtcDebugText = 'audio too short';
+    return [];
+  }
 
   const inName = sess.inputNames[0] || 'input_values';
   const outName = sess.outputNames[0] || 'logits';
@@ -268,15 +272,38 @@ async function runCtcOnnxInference(audio16k) {
   const numFrames = dims[1];
   const numClasses = dims[2];
 
-  // Compensate for INT8 quantization drift on <blank> (class 0) logit
-  const BLANK_OFFSET = 2.5;
+  // Auto-calibrate per-clip blank offset so quantized INT8 drift never hides real spikes
+  let minGap = Infinity;
+  let peakNonBlankLbl = '';
+  let peakBlankVal = 0;
+  let peakNonBlankVal = -Infinity;
+
+  for (let t = 0; t < numFrames; t++) {
+    const base = t * numClasses;
+    const blankVal = data[base];
+    for (let c = 1; c < numClasses; c++) {
+      const v = data[base + c];
+      const gap = blankVal - v;
+      if (gap < minGap) {
+        minGap = gap;
+        peakNonBlankLbl = ALL_VOICE_LABELS[c - 1] || '';
+        peakBlankVal = blankVal;
+        peakNonBlankVal = v;
+      }
+    }
+  }
+
+  lastCtcDebugText = `frames=${numFrames}, blank=${peakBlankVal.toFixed(1)}, top=${peakNonBlankLbl}(${peakNonBlankVal.toFixed(1)})`;
+
+  // If INT8 shifted blank up globally, dynamically lower blank to just above the quietest non-blank gap + margin
+  const dynamicOffset = minGap > 0 ? (minGap + 0.8) : 0.0;
 
   const decodedLabels = [];
   let prevTok = 0;
   for (let t = 0; t < numFrames; t++) {
     const base = t * numClasses;
     let bestTok = 0;
-    let bestVal = data[base] - BLANK_OFFSET;
+    let bestVal = data[base] - dynamicOffset;
     for (let c = 1; c < numClasses; c++) {
       if (data[base + c] > bestVal) {
         bestVal = data[base + c];
