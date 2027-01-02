@@ -418,8 +418,20 @@ async function processLiveCtcQueue() {
   while (liveCtcClipQueue.length > 0) {
     const audio16k = liveCtcClipQueue.shift();
     try {
+      if (fb) {
+        fb.style.color = 'var(--muted)';
+        fb.textContent = 'CTC decoding...';
+      }
       const syllables = await runCtcOnnxInference(audio16k);
-      if (!isTurningMode() || syllables.length === 0) continue;
+      if (!isTurningMode()) break;
+
+      if (syllables.length === 0) {
+        if (fb) {
+          fb.style.color = 'var(--muted)';
+          fb.textContent = 'CTC: (no syllable detected)';
+        }
+        continue;
+      }
 
       const execMode = document.getElementById('tm-exec-mode')?.value || 'immediate';
       for (const syl of syllables) {
