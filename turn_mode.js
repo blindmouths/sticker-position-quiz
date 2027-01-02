@@ -96,6 +96,7 @@ const CTC_ONNX_STORE = 'models';
 
 let ortSession = null;
 let ortLoadPromise = null;
+let lastCtcDiag = '';
 
 function loadScriptOnceForOrt(src) {
   return new Promise((resolve, reject) => {
@@ -211,29 +212,46 @@ async function ensureCtcOnnxReady() {
 }
 
 function preprocessAudioForCtcOnnx(audio16k) {
-  let peak = 0;
-  for (let i = 0; i < audio16k.length; i++) {
-    const a = Math.abs(audio16k[i]);
-    if (a > peak) peak = a;
+  if (!audio16k || audio16k.length < 1600) {
+    lastCtcDiag = `len=${audio16k ? audio16k.length : 0}`;
+    return null;
   }
-  if (peak < 1e-5) return null;
 
-  const thresh = peak * 0.08;
-  let first = -1;
-  let last = -1;
-  for (let i = 0; i < audio16k.length; i++) {
-    if (Math.abs(audio16k[i]) > thresh) {
-      if (first === -1) first = i;
-      last = i;
+  // Use RMS-based window trimming (immune to single-sample mic clicks)
+  const win = 320; // 20ms
+  let maxRms = 0;
+  for (let i = 0; i + win <= audio16k.length; i += win) {
+    let s = 0;
+    for (let j = 0; j < win; j++) s += audio16k[i + j] * audio16k[i + j];
+    const r = Math.sqrt(s / win);
+    if (r > maxRms) maxRms = r;
+  }
+
+  let start = 0;
+  let end = audio16k.length;
+  if (maxRms > 1e-4) {
+    const rmsThresh = maxRms * 0.12;
+    let firstWin = -1;
+    let lastWin = -1;
+    for (let i = 0; i + win <= audio16k.length; i += win) {
+      let s = 0;
+      for (let j = 0; j < win; j++) s += audio16k[i + j] * audio16k[i + j];
+      if (Math.sqrt(s / win) > rmsThresh) {
+        if (firstWin === -1) firstWin = i;
+        lastWin = i + win;
+      }
+    }
+    if (firstWin !== -1) {
+      start = Math.max(0, firstWin - 800);
+      end = Math.min(audio16k.length, lastWin + 800);
     }
   }
-  if (first === -1) return null;
 
-  const pad = Math.floor(16000 * 0.05);
-  const start = Math.max(0, first - pad);
-  const end = Math.min(audio16k.length, last + pad + 1);
   const trimmed = audio16k.subarray(start, end);
-  if (trimmed.length < 800) return null;
+  if (trimmed.length < 1600) {
+    lastCtcDiag = `trim=${trimmed.length}`;
+    return null;
+  }
 
   let sum = 0;
   for (let i = 0; i < trimmed.length; i++) sum += trimmed[i];
@@ -268,16 +286,27 @@ async function runCtcOnnxInference(audio16k) {
   const numFrames = dims[1];
   const numClasses = dims[2];
 
-  // Standard greedy CTC decoding matching PyTorch greedy_ctc_decode
+  let maxBlank = -Infinity;
+  let maxNonBlank = -Infinity;
+  let maxNonBlankLbl = '';
+
   const decodedLabels = [];
   let prevTok = 0;
   for (let t = 0; t < numFrames; t++) {
     const base = t * numClasses;
+    const bVal = data[base];
+    if (bVal > maxBlank) maxBlank = bVal;
+
     let bestTok = 0;
-    let bestVal = data[base];
+    let bestVal = bVal;
     for (let c = 1; c < numClasses; c++) {
-      if (data[base + c] > bestVal) {
-        bestVal = data[base + c];
+      const v = data[base + c];
+      if (v > maxNonBlank) {
+        maxNonBlank = v;
+        maxNonBlankLbl = ALL_VOICE_LABELS[c - 1] || '';
+      }
+      if (v > bestVal) {
+        bestVal = v;
         bestTok = c;
       }
     }
@@ -287,6 +316,8 @@ async function runCtcOnnxInference(audio16k) {
     }
     prevTok = bestTok;
   }
+
+  lastCtcDiag = `n=${norm.length}, f=${numFrames}, b=${maxBlank.toFixed(1)}, top=${maxNonBlankLbl}(${maxNonBlank.toFixed(1)})`;
   return decodedLabels;
 }
 
