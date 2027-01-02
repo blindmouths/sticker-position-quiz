@@ -148,8 +148,14 @@ function syncInputContainersVisibility() {
 function onSettingsChange() {
   const turning = typeof isTurningMode === 'function' && isTurningMode();
   const displaySel = document.getElementById('display-mode');
-  if (turning && displaySel && displaySel.value === 'full_scrambled') {
+  const displayGroup = displaySel ? displaySel.closest('.control-group') : null;
+
+  // Turning Mode always uses Full Cube display; Starting State handles Solved vs Scrambled
+  if (turning && displaySel) {
     displaySel.value = 'full_solved';
+  }
+  if (displayGroup) {
+    displayGroup.classList.toggle('hidden', turning);
   }
 
   const display = displaySel.value;
@@ -246,6 +252,33 @@ function onInputModeChange() {
   else focusInputIfDesktop();
 }
 
+function pickDistinctPiecesFromPool(candidateSlots, count) {
+  if (count <= 0) return [];
+  const shuffled = shuffleArray(candidateSlots);
+  const picked = [];
+  const usedPieces = new Set();
+  for (const idx of shuffled) {
+    const pid = typeof getPhysicalPieceId === 'function' ? getPhysicalPieceId(idx) : idx;
+    if (usedPieces.has(pid)) continue;
+    usedPieces.add(pid);
+    picked.push(idx);
+    if (picked.length === count) break;
+  }
+  return picked;
+}
+
+function pickStartSlotsForTrace(pool) {
+  const reqC = Math.max(0, Math.min(8, parseInt(document.getElementById('trace-corner-count')?.value, 10) || 0));
+  const reqE = Math.max(0, Math.min(12, parseInt(document.getElementById('trace-edge-count')?.value, 10) || 0));
+  const corners = pickDistinctPiecesFromPool(pool.corners, reqC);
+  const edges = pickDistinctPiecesFromPool(pool.edges, reqE);
+  const combined = [...corners, ...edges];
+  if (combined.length === 0 && pool.items.length > 0) {
+    return [pool.items[Math.floor(Math.random() * pool.items.length)]];
+  }
+  return combined;
+}
+
 function buildRandomTwoFromPools(poolA, poolB) {
   const a = poolA[Math.floor(Math.random() * poolA.length)];
   const bCandidates = poolB.filter(x => x !== a);
@@ -254,12 +287,8 @@ function buildRandomTwoFromPools(poolA, poolB) {
 }
 
 function pickStartSlotsForFilter(filter, pool) {
+  if (isTraceMode()) return pickStartSlotsForTrace(pool);
   if (filter === 'pair') return buildRandomTwoFromPools(pool.corners, pool.edges);
-  if (filter === 'two_corners') return buildRandomTwoFromPools(pool.corners, pool.corners);
-  if (filter === 'two_edges') return buildRandomTwoFromPools(pool.edges, pool.edges);
-  if (filter === 'corner_any') return buildRandomTwoFromPools(pool.corners, pool.items);
-  if (filter === 'edge_any') return buildRandomTwoFromPools(pool.edges, pool.items);
-  if (filter === 'two_any') return buildRandomTwoFromPools(pool.items, pool.items);
   return [pool.items[Math.floor(Math.random() * pool.items.length)]];
 }
 
@@ -267,21 +296,22 @@ function buildDeck() {
   const filter = document.getElementById('piece-filter').value;
   const pool = getPoolForPieceAndRules(filter, factorFilterEnabled, factorRules);
 
-  if (filter === 'pair') {
+  if (isTraceMode()) {
+    const reqC = Math.max(0, Math.min(8, parseInt(document.getElementById('trace-corner-count')?.value, 10) || 0));
+    const reqE = Math.max(0, Math.min(12, parseInt(document.getElementById('trace-edge-count')?.value, 10) || 0));
+    if (reqC + reqE === 1) {
+      const base = reqC === 1 ? pool.corners : pool.edges;
+      deckQueue = shuffleArray(base).map(idx => [idx]);
+    } else {
+      const deckSize = Math.max(12, Math.min(24, Math.max(pool.distinctCorners, pool.distinctEdges)));
+      deckQueue = Array.from({ length: deckSize }, () => pickStartSlotsForTrace(pool));
+    }
+  } else if (filter === 'pair') {
     const corners = shuffleArray(pool.corners);
     const edges = shuffleArray(pool.edges);
     const len = Math.min(corners.length, edges.length);
     deckQueue = [];
     for (let i = 0; i < len; i++) deckQueue.push([corners[i], edges[i]]);
-  } else if (['two_corners', 'two_edges', 'corner_any', 'edge_any', 'two_any'].includes(filter)) {
-    const base = filter === 'two_corners' ? pool.corners : (filter === 'two_edges' ? pool.edges : pool.items);
-    const shuffled = shuffleArray(base);
-    deckQueue = shuffled.map(first => {
-      const secondPool = filter === 'corner_any' || filter === 'edge_any' ? pool.items : base;
-      const candidates = secondPool.filter(x => x !== first);
-      const second = candidates.length > 0 ? candidates[Math.floor(Math.random() * candidates.length)] : first;
-      return [first, second];
-    });
   } else {
     deckQueue = shuffleArray(pool.items).map(idx => [idx]);
   }
@@ -391,6 +421,21 @@ function applyChosenOrientation(display, orientMode) {
     : '';
 }
 
+// Partial-order eligibility: corners must be answered in order (1..M), edges must be answered in order (1..N),
+// while corners and edges can be interleaved in any order!
+function getEligibleAnswers() {
+  if (requiredAnswers.length === 0) return [];
+  if (isTraceMode()) {
+    const eligible = [];
+    const firstCorner = requiredAnswers.find(a => a.pieceType === 'corner');
+    const firstEdge = requiredAnswers.find(a => a.pieceType === 'edge');
+    if (firstCorner) eligible.push(firstCorner);
+    if (firstEdge) eligible.push(firstEdge);
+    return eligible;
+  }
+  return eitherOrderMode ? requiredAnswers : [requiredAnswers[0]];
+}
+
 function buildRequiredAnswersForTurn(slots) {
   const display = document.getElementById('display-mode').value;
   const scramTarget = document.getElementById('scramble-target').value;
@@ -400,14 +445,31 @@ function buildRequiredAnswersForTurn(slots) {
     const endSlots = traceState.stepPositions[traceState.sequence.length] || [];
     if (endSlots.length === 1) {
       const s = STICKERS[endSlots[0]];
-      return [{ slotIdx: endSlots[0], kind: 'Destination', label: 'Enter destination sticker or tap it', number: s.number, word: s.word }];
+      return [{
+        slotIdx: endSlots[0],
+        pieceType: s.type,
+        typeOrder: 1,
+        typeTotal: 1,
+        kind: 'Destination',
+        label: 'Enter destination sticker or tap it',
+        number: s.number,
+        word: s.word
+      }];
     }
-    const sameType = STICKERS[endSlots[0]].type === STICKERS[endSlots[1]].type;
-    eitherOrderMode = !sameType;
     return endSlots.map((destIdx, i) => {
       const s = STICKERS[destIdx];
-      const tag = sameType ? `Destination #${i + 1}` : (s.type === 'corner' ? 'Corner Destination' : 'Edge Destination');
-      return { slotIdx: destIdx, kind: tag, label: `Step ${i + 1} of 2: ${tag}`, number: s.number, word: s.word };
+      const meta = traceState.stickerMeta[i] || { pieceType: s.type, typeOrder: 1, typeTotal: 1 };
+      const tag = getTraceTagForItem(i);
+      return {
+        slotIdx: destIdx,
+        pieceType: meta.pieceType,
+        typeOrder: meta.typeOrder,
+        typeTotal: meta.typeTotal,
+        kind: tag,
+        label: tag,
+        number: s.number,
+        word: s.word
+      };
     });
   }
 
@@ -521,7 +583,7 @@ function revealAnswer() {
 
   const feedback = document.getElementById('feedback');
   feedback.style.color = 'var(--muted)';
-  const summary = allAnswers.map(a => `${a.number} (${a.word})`).join(' → ');
+  const summary = allAnswers.map(a => `${allAnswers.length > 1 ? a.kind + ': ' : ''}${a.number} (${a.word})`).join(' | ');
 
   if (isTraceMode() && traceState.active) {
     feedback.textContent = `Answer: ${summary}`;
@@ -560,7 +622,6 @@ function startTurn() {
     visibleCenters = [];
   }
 
-  // Handle Turning Mode separately from Quiz modes
   if (typeof isTurningMode === 'function' && isTurningMode()) {
     targetSlotIndices = [];
     requiredAnswers = [];
@@ -611,7 +672,8 @@ function startTurn() {
   if (isTraceMode()) {
     const minLen = document.getElementById('trace-len-min')?.value || 2;
     const maxLen = document.getElementById('trace-len-max')?.value || 4;
-    const seq = generateTurnSequence(minLen, maxLen);
+    const activeOnly = document.getElementById('trace-active-only')?.value === 'active_only';
+    const seq = generateTurnSequence(minLen, maxLen, targetSlotIndices, activeOnly);
     buildTraceHistory(targetSlotIndices, currentColors, seq);
   }
 
@@ -635,14 +697,14 @@ function updatePromptLabel() {
   if (isTraceMode() && traceState.active) {
     const seqStr = traceState.sequence.map(m => m.syllable).join('');
     const startCue = getTraceCueSummaryForStep(0);
-    const stepInfo = requiredAnswers.length > 1
-      ? (eitherOrderMode ? '2 destinations (any order)' : `${requiredAnswers[0].kind} (${requiredAnswers.length} left)`)
-      : requiredAnswers[0].kind;
+    const eligible = getEligibleAnswers();
+    const nextHint = eligible.map(a => a.kind).join(' or ');
+    const remTag = requiredAnswers.length > 1 ? ` (${requiredAnswers.length} left)` : '';
 
     labelEl.innerHTML = `
-      ${startCue ? `<div style="font-size:0.88rem; color:var(--muted); margin-bottom:2px;">Start: <strong style="color:var(--text);">${startCue}</strong></div>` : ''}
+      ${startCue ? `<div style="font-size:0.84rem; color:var(--muted); margin-bottom:2px; line-height:1.35;">Start: <strong style="color:var(--text);">${startCue}</strong></div>` : ''}
       <div style="font-size:1.3rem; font-weight:800; letter-spacing:0.06em; color:var(--accent); margin:2px 0;">${seqStr}</div>
-      <div style="font-size:0.82rem; color:var(--muted);">Enter or tap: <strong>${stepInfo}</strong></div>
+      <div style="font-size:0.82rem; color:var(--muted);">Next: <strong>${nextHint}</strong>${remTag}</div>
     `;
     return;
   }
@@ -723,18 +785,15 @@ function handleStickerTap(tappedSlotIdx) {
   if (!canTap || turnLocked || requiredAnswers.length === 0) return;
 
   const feedback = document.getElementById('feedback');
-  let matchedIdx = -1;
+  const eligible = getEligibleAnswers();
+  const hit = eligible.find(ans => ans.slotIdx === tappedSlotIdx);
 
-  if (eitherOrderMode) {
-    matchedIdx = requiredAnswers.findIndex(ans => ans.slotIdx === tappedSlotIdx);
-  } else if (requiredAnswers[0].slotIdx === tappedSlotIdx) {
-    matchedIdx = 0;
-  }
-
-  if (matchedIdx !== -1) {
-    const matched = requiredAnswers.splice(matchedIdx, 1)[0];
-    handleSolvedAnswerMatch(matched);
+  if (hit) {
+    const idxInReq = requiredAnswers.indexOf(hit);
+    if (idxInReq !== -1) requiredAnswers.splice(idxInReq, 1);
+    handleSolvedAnswerMatch(hit);
   } else {
+    const outOfOrder = requiredAnswers.find(ans => ans.slotIdx === tappedSlotIdx);
     const display = document.getElementById('display-mode').value;
     const scramTarget = document.getElementById('scramble-target').value;
     const tappedInfo = (!isTraceMode() && display === 'full_scrambled' && scramTarget === 'actual')
@@ -745,7 +804,9 @@ function handleStickerTap(tappedSlotIdx) {
       flashWrongTapOnCube(tappedSlotIdx);
     }
     feedback.style.color = 'var(--bad)';
-    feedback.textContent = `That's ${tappedInfo.number} (${tappedInfo.word}) — try again!`;
+    feedback.textContent = outOfOrder
+      ? `That's ${outOfOrder.kind} — answer ${eligible.map(a => a.kind).join(' or ')} first!`
+      : `That's ${tappedInfo.number} (${tappedInfo.word}) — try again!`;
   }
 }
 
