@@ -217,7 +217,7 @@ function preprocessAudioForCtcOnnx(audio16k) {
     return null;
   }
 
-  // Gentle RMS window trim (0.025x peak RMS) so softer trailing syllables are preserved
+  // Gentle RMS window trim (0.02x peak RMS) so soft /l/ onsets and trailing syllables are preserved
   const win = 320;
   let maxRms = 0;
   for (let i = 0; i + win <= audio16k.length; i += win) {
@@ -230,7 +230,7 @@ function preprocessAudioForCtcOnnx(audio16k) {
   let start = 0;
   let end = audio16k.length;
   if (maxRms > 1e-4) {
-    const rmsThresh = maxRms * 0.025;
+    const rmsThresh = maxRms * 0.02;
     let firstWin = -1;
     let lastWin = -1;
     for (let i = 0; i + win <= audio16k.length; i += win) {
@@ -242,8 +242,8 @@ function preprocessAudioForCtcOnnx(audio16k) {
       }
     }
     if (firstWin !== -1) {
-      start = Math.max(0, firstWin - 1800);
-      end = Math.min(audio16k.length, lastWin + 1800);
+      start = Math.max(0, firstWin - 2000);
+      end = Math.min(audio16k.length, lastWin + 2000);
     }
   }
 
@@ -296,8 +296,7 @@ async function runCtcOnnxInference(audio16k) {
   let maxNonBlank = -Infinity;
   let maxNonBlankLbl = '';
 
-  const decodedLabels = [];
-  let prevTok = 0;
+  const frameTokens = [];
   for (let t = 0; t < numFrames; t++) {
     const base = t * numClasses;
     const bVal = data[base];
@@ -316,11 +315,25 @@ async function runCtcOnnxInference(audio16k) {
         bestTok = c;
       }
     }
-    if (bestTok !== 0 && bestTok !== prevTok) {
-      const lbl = ALL_VOICE_LABELS[bestTok - 1];
+    frameTokens.push(bestTok);
+  }
+
+  // Bridge single-frame (20ms) blank flickers inside a held vowel so "Tu" doesn't stutter into "Tu Tu"
+  for (let t = 1; t < frameTokens.length - 1; t++) {
+    if (frameTokens[t] === 0 && frameTokens[t - 1] !== 0 && frameTokens[t - 1] === frameTokens[t + 1]) {
+      frameTokens[t] = frameTokens[t - 1];
+    }
+  }
+
+  const decodedLabels = [];
+  let prevTok = 0;
+  for (let t = 0; t < frameTokens.length; t++) {
+    const tok = frameTokens[t];
+    if (tok !== 0 && tok !== prevTok) {
+      const lbl = ALL_VOICE_LABELS[tok - 1];
       if (lbl) decodedLabels.push(lbl);
     }
-    prevTok = bestTok;
+    prevTok = tok;
   }
 
   lastCtcDiag = `n=${norm.length}, f=${numFrames}, b=${maxBlank.toFixed(1)}, top=${maxNonBlankLbl}(${maxNonBlank.toFixed(1)})`;
@@ -328,7 +341,7 @@ async function runCtcOnnxInference(audio16k) {
 }
 
 // ============================================================================
-// 200 Coverage-Balanced CTC Training Prompts (Batch 1: 1-100, Batch 2: 101-200)
+// 230 Coverage-Balanced CTC Training Prompts (1-200 Preserved + 201-230 L/Consonant Booster)
 // ============================================================================
 function buildBalancedCtcPrompts() {
   const prompts = [];
@@ -346,7 +359,7 @@ function buildBalancedCtcPrompts() {
   for (const s of TURN_SYLLABLES_ONLY) counts[s] = 1;
   counts['Go'] = 1;
 
-  // Keep prompts 20..100 identical to Batch 1 so existing 100 clips stay aligned!
+  // Prompts 20..100 (Batch 1)
   const lengths = [2, 3, 3, 4, 4, 5];
   for (let i = 0; i < 81; i++) {
     const len = lengths[i % lengths.length];
@@ -371,7 +384,7 @@ function buildBalancedCtcPrompts() {
     prompts.push(seq);
   }
 
-  // Prompts 101..200: Extra single-syllable drills (especially Gi/Ji/Li/Ri) + fast 3-5 syllable sequences
+  // Prompts 101..200 (Batch 2)
   for (const lbl of ALL_VOICE_LABELS) {
     prompts.push([lbl]);
   }
@@ -397,6 +410,21 @@ function buildBalancedCtcPrompts() {
     }
     prompts.push(seq);
   }
+
+  // Prompts 201..230 (Batch 3: L-syllable & consonant-contrast booster)
+  const hardExtras = [
+    ['La'], ['Lu'], ['Li'], ['La'], ['Lu'], ['Li'],
+    ['Ra'], ['Ru'], ['Ri'], ['Gi'], ['Ji'], ['Tu'],
+    ['La', 'Ta'], ['Lu', 'Tu'], ['Li', 'Ti'],
+    ['Ta', 'La'], ['Tu', 'Lu'], ['Ti', 'Li'],
+    ['Ra', 'La'], ['Ru', 'Lu'], ['Ri', 'Li'],
+    ['La', 'Ru', 'Li'], ['Lu', 'Ra', 'La'], ['Li', 'Tu', 'Lu'],
+    ['Ja', 'La', 'Ji', 'Li'], ['Gi', 'La', 'Ju', 'Lu'],
+    ['Ba', 'La', 'Gu', 'Li'], ['Ta', 'Lu', 'Ri', 'La'],
+    ['La', 'Lu', 'Li'], ['Tu', 'Tu']
+  ];
+  for (const p of hardExtras) prompts.push(p);
+
   return prompts;
 }
 
